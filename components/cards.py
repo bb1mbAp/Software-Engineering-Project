@@ -7,6 +7,7 @@ import html
 import textwrap
 from typing import Any, Mapping, Sequence
 
+from attendance_calc import format_date
 from db import format_time
 
 
@@ -148,6 +149,90 @@ def inline_alert(message: str, tone: str = "error") -> str:
             <span class="inline-alert-dot" aria-hidden="true"></span>
             <span>{escape(message)}</span>
         </div>
+        """
+    )
+
+
+def student_history_banner(student: Mapping[str, Any]) -> str:
+    """Identity banner shown at the top of a student's attendance history."""
+    raw_name = str(student.get("name") or "Student")
+    name = escape(raw_name)
+    code_raw = student.get("student_code")
+    student_code = escape(code_raw if code_raw not in (None, "") else "—")
+    photo_uri = photo_data_uri(student.get("photo"))
+
+    if photo_uri:
+        avatar = f'<img src="{photo_uri}" alt="Photo of {name}" />'
+    else:
+        initials = "".join(
+            part[0] for part in raw_name.split()[:2] if part
+        ).upper()
+        avatar = (
+            '<span class="student-photo-fallback" aria-hidden="true">'
+            f"{escape(initials or '?')}</span>"
+            '<span class="sr-only">No photo available</span>'
+        )
+
+    return html_block(
+        f"""
+        <section class="student-history-banner" aria-label="Student profile">
+            <div class="history-avatar">{avatar}</div>
+            <div class="history-identity">
+                <h1 class="history-name">{name}</h1>
+                <div class="history-code">ID: {student_code}</div>
+            </div>
+        </section>
+        """
+    )
+
+
+def history_table_card(records: Sequence[Mapping[str, Any]]) -> str:
+    """Render paginated chronological attendance rows or an empty state."""
+    if records:
+        rows_markup = []
+        for record in records:
+            raw_status = str(record.get("status", "absent")).strip().lower()
+            is_present = raw_status == "present"
+            pill_class = (
+                "status-pill--present" if is_present else "status-pill--absent"
+            )
+            status_label = "Present" if is_present else "Absent"
+            formatted_date = format_date(record.get("date")) or "—"
+            formatted_time = format_time(record.get("time"))
+            if formatted_time:
+                display_time = formatted_time
+            elif is_present:
+                display_time = "Not recorded"
+            else:
+                display_time = "—"
+
+            rows_markup.append(
+                f"""
+                <div class="history-row">
+                    <div class="history-date">{escape(formatted_date)}</div>
+                    <div class="history-status">
+                        <span class="status-pill {pill_class}">{status_label}</span>
+                    </div>
+                    <time class="history-time">{escape(display_time)}</time>
+                </div>
+                """
+            )
+        body = f'<div class="history-list">{"".join(rows_markup)}</div>'
+    else:
+        body = """
+        <div class="history-empty">
+            <span class="activity-empty-mark" aria-hidden="true">◎</span>
+            <div class="activity-empty-title">No attendance records yet.</div>
+            <span class="activity-empty-copy">Recorded class days for this student will appear here.</span>
+        </div>
+        """
+
+    return html_block(
+        f"""
+        <section class="history-card" aria-labelledby="history-log-title">
+            <h2 id="history-log-title">Attendance History</h2>
+            {body}
+        </section>
         """
     )
 

@@ -63,11 +63,14 @@ def render() -> None:
         st.markdown(_logo_markup(), unsafe_allow_html=True)
 
         for slug, label in NAV_ITEMS:
+            is_active = slug == page or (
+                slug == "students" and page == "student_history"
+            )
             if st.button(
                 label,
                 key=f"nav_{slug}",
                 width="stretch",
-                type="primary" if slug == page else "secondary",
+                type="primary" if is_active else "secondary",
             ):
                 if st.session_state.get("page") != slug:
                     st.session_state.page = slug

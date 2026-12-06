@@ -14,7 +14,7 @@ import streamlit as st
 
 import db
 from components import sidebar
-from pages_ import attendance, dashboard, login, students
+from pages_ import attendance, dashboard, login, student_history, students
 
 APP_DIR = Path(__file__).resolve().parent
 STYLES_PATH = APP_DIR / "styles.css"
@@ -47,6 +47,8 @@ def _init_session() -> None:
         "students_revision": 0,
         "attendance_stage": "scan",
         "student_page": 0,
+        "history_student_id": None,
+        "history_page": 0,
     }
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
@@ -94,7 +96,7 @@ def main() -> None:
         st.session_state.page = "dashboard"
 
     page = st.session_state.get("page", "dashboard")
-    if page not in {"dashboard", "students", "attendance"}:
+    if page not in {"dashboard", "students", "attendance", "student_history"}:
         page = "dashboard"
         st.session_state.page = page
 
@@ -104,6 +106,7 @@ def main() -> None:
         "dashboard": dashboard.render,
         "students": students.render,
         "attendance": attendance.render,
+        "student_history": student_history.render,
     }
     renderers[page]()
 

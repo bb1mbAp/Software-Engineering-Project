@@ -52,6 +52,15 @@ def _close_delete_dialog() -> None:
     st.rerun()
 
 
+def _open_student_history(student_id: int) -> None:
+    st.session_state.pop("student_dialog", None)
+    st.session_state.pop("delete_dialog", None)
+    st.session_state["history_student_id"] = int(student_id)
+    st.session_state["history_page"] = 0
+    st.session_state["page"] = "student_history"
+    st.rerun()
+
+
 def _reset_students_page() -> None:
     st.session_state["student_page"] = 0
 
@@ -551,6 +560,12 @@ def render() -> None:
                                     cards.student_card_content(student),
                                     unsafe_allow_html=True,
                                 )
+                                if st.button(
+                                    "History",
+                                    key=f"history_student_{student_id}",
+                                    help=f"View attendance history for {student['name']}",
+                                ):
+                                    _open_student_history(student_id)
                                 if st.button(
                                     "edit",
                                     key=f"edit_student_{student_id}",

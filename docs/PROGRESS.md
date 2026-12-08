@@ -69,11 +69,17 @@
 - **Untracked `.codegraph/`:** Local CodeGraph index currently shows as untracked in `git status` until added to `.gitignore`.
 - **`README.md` Drift:** Still describes the pre-tuning `0.5` shared threshold and plain HOG descriptor.
 
+### Diagnostic Lessons Learned
+- **Unbuffered logs:** Use `.venv\Scripts\python.exe -u -m streamlit run app.py --server.port 8501 --server.headless true` with `ATTENDANCE_DEBUG_SCANS=1` when capturing live `Scan distances:` (piping `streamlit.exe` without `-u` buffers `stdout`).
+- **SQLite encoding inspection:** `students.face_encoding` stores `.npy` float32 arrays (`allow_pickle=False`) — always deserialize via `face_utils.deserialize_encoding()`, never `pickle.loads`. Schema names: `students.student_code` and `attendance_logs`.
+- **Descriptor upgrades:** After changing OpenCV descriptor dimensions (`1764` -> `1844`), trigger **Students -> Edit -> Save** to auto-re-encode from `existing["photo"]` via `face_utils.is_encoding_compatible()`.
+
 ---
 
 ## 5. Session Changelog
 
 ### `2026-12-08` — Project Setup Docs & OpenCV Face Tuning
+- **`/learn` pass (`feat/updates`):** Persisted `flash`/`flash_lite` read-only subagent delegation in global `~/.gemini/GEMINI.md` and logged OpenCV diagnostic lessons learned in `docs/PROGRESS.md`.
 - **Docs (`feat/updates`):** Audited entire backend, UI/CSS, and test suite; created `AGENTS.md`, `docs/PROJECT.md`, and `docs/PROGRESS.md`.
 - **Merge (`634d8b8` on `feat/updates`):** Created `feat/updates` from `feat/student-attendance-history` and merged `test/opencv-face-tuning` (`--no-ff`).
 - **OpenCV Tuning (`ba2db77` on `test/opencv-face-tuning`):**

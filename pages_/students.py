@@ -561,7 +561,17 @@ def render() -> None:
                                 key=f"student_card_{student_id}"
                             ):
                                 st.markdown(
-                                    cards.student_card_content(student),
+                                    cards.student_card_photo(student),
+                                    unsafe_allow_html=True,
+                                )
+                                if st.button(
+                                    str(student["name"]),
+                                    key=f"student_name_{student_id}",
+                                    help=f"View attendance history for {student['name']}",
+                                ):
+                                    _open_student_history(student_id)
+                                st.markdown(
+                                    cards.student_card_status(student),
                                     unsafe_allow_html=True,
                                 )
                                 if st.button(

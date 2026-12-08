@@ -1010,6 +1010,42 @@ div[class*="st-key-student_card_"] [data-testid="stMarkdownContainer"] {
     white-space: nowrap;
 }
 
+div[class*="st-key-student_name_"] {
+    width: 100% !important;
+    margin: 11px 0 0 !important;
+    padding: 0 !important;
+}
+
+.stApp div[class*="st-key-student_name_"] button {
+    width: 100% !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 4px !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    justify-content: flex-start !important;
+    text-align: left !important;
+    color: var(--navy) !important;
+    -webkit-text-fill-color: var(--navy) !important;
+    font-size: 15px !important;
+    font-weight: 600 !important;
+    line-height: 1.3 !important;
+}
+
+.stApp div[class*="st-key-student_name_"] button p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.stApp div[class*="st-key-student_name_"] button:hover {
+    background: transparent !important;
+    text-decoration: underline !important;
+}
+
 .student-status {
     margin: 3px 0 0;
     color: var(--slate);

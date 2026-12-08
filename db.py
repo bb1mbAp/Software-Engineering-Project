@@ -378,18 +378,29 @@ def dashboard_metrics(attendance_date: str | None = None) -> dict[str, int]:
 def recent_activity(
     attendance_date: str | None = None, limit: int = 8
 ) -> list[dict[str, Any]]:
-    """Return today's most recent check-ins for the activity card."""
-    attendance_date = attendance_date or today_iso()
+    """Return recent check-ins across all days, or for one specific date."""
     with _connect() as connection:
-        rows = connection.execute(
-            """
-            SELECT s.name, a.time, a.status
-            FROM attendance_logs AS a
-            JOIN students AS s ON s.id = a.student_id
-            WHERE a.date = ?
-            ORDER BY a.time DESC, a.id DESC
-            LIMIT ?
-            """,
-            (attendance_date, max(1, limit)),
-        ).fetchall()
+        if attendance_date:
+            rows = connection.execute(
+                """
+                SELECT s.name, a.date, a.time, a.status
+                FROM attendance_logs AS a
+                JOIN students AS s ON s.id = a.student_id
+                WHERE a.date = ?
+                ORDER BY a.time DESC, a.id DESC
+                LIMIT ?
+                """,
+                (attendance_date, max(1, limit)),
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                """
+                SELECT s.name, a.date, a.time, a.status
+                FROM attendance_logs AS a
+                JOIN students AS s ON s.id = a.student_id
+                ORDER BY a.date DESC, a.time DESC, a.id DESC
+                LIMIT ?
+                """,
+                (max(1, limit),),
+            ).fetchall()
     return [dict(row) for row in rows]

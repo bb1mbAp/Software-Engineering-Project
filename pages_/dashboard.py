@@ -22,7 +22,7 @@ def render() -> None:
 
         try:
             metrics = db.dashboard_metrics()
-            events = db.recent_activity(limit=8)
+            events = db.recent_activity(limit=12)
         except Exception:
             metrics = {"total": 0, "present": 0, "absent": 0}
             events = []

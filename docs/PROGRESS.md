@@ -1,0 +1,86 @@
+# Roll Call — Project Progress & Work Tracker (`docs/PROGRESS.md`)
+
+> **Snapshot (`2026-12-08`)**  
+> **Active Integration Branch:** `feat/updates` (`634d8b8`)  
+> **Test Suite:** `35/35` passing (`tests/test_student_history.py` 26 + `tests/test_face_utils.py` 9)  
+> **Default Recognition Backend:** OpenCV fallback (`1844-D` HOG+LBP, `OPENCV_MATCH_TOLERANCE = 0.56`)
+
+---
+
+## 1. Live Status Board
+
+### Done
+| Workstream | Branch / Commit | Summary | Verification |
+| --- | --- | --- | --- |
+| Core Roll Call MVP | `main` (`fd7461e`) | Auth, dashboard, student CRUD, SQLite persistence, camera scanner, cream-and-navy UI | Baseline |
+| Student Attendance History | `feat/student-attendance-history` (`7cff9fd`) | Read-only `attendance_db.py`, pure weekday `attendance_calc.py`, `student_history.py`, card History buttons | `26/26` unit tests |
+| OpenCV Face Matching Diagnostics & Tuning | `test/opencv-face-tuning` (`ba2db77`) -> merged into `feat/updates` (`634d8b8`) | 3-pass CLAHE + gamma + `alt2` Haar detection, tight inner crop, `1844-D` Coarse+Medium HOG + Spatial Uniform LBP, 10-probe jitter+flip matching, `0.56` tolerance + env override, auto-re-encode on Edit->Save | `35/35` unit tests + **4/4** live webcam lighting scans |
+| Project Documentation & Agent Setup | `feat/updates` | Added root `AGENTS.md`, full-system `docs/PROJECT.md`, and combined `docs/PROGRESS.md` | `35/35` unit tests; committed on `feat/updates` |
+
+### In Progress
+- None (ready for next feature or backlog item on `feat/updates`).
+
+### Backlog / Next Up
+- [ ] **Live Impostor Separation Check:** Scan a second person (or photo of a different person) against enrolled student `Samiel` with `ATTENDANCE_DEBUG_SCANS=1` to confirm the real-world impostor distance floor vs. `OPENCV_MATCH_TOLERANCE = 0.56`.
+- [ ] **Sync `README.md`:** Update `README.md` (currently mentions legacy `0.5` shared threshold and plain HOG) to document the tuned `1844-D` OpenCV pipeline, `0.56` tolerance, `ATTENDANCE_OPENCV_TOLERANCE`, and `ATTENDANCE_DEBUG_SCANS`.
+- [ ] **Repo Hygiene (`.gitignore`):** Add `.codegraph/` to `.gitignore` so local CodeGraph index files don't clutter `git status`.
+- [ ] **Remote Backup (`git push`):** Push `test/opencv-face-tuning` and `feat/updates` to `origin` once ready.
+- [ ] **Future Features:** Plan and branch additional features off `feat/updates` as needed before compiling a release PR.
+
+---
+
+## 2. Branch Topology
+
+| Branch | Head | Purpose | Status |
+| --- | --- | --- | --- |
+| `main` | `fd7461e` | Initial baseline (`origin/main`) | Protected — do not touch without approval |
+| `feat/student-attendance-history` | `7cff9fd` | Student attendance history feature (`origin/feat/student-attendance-history`) | Untouched upstream base |
+| `test/opencv-face-tuning` | `ba2db77` | OpenCV face pipeline tuning & unit tests | Local only; merged into `feat/updates` |
+| `feat/updates` | `634d8b8` | Active integration branch compiling upcoming updates | **Current HEAD** (local only) |
+
+---
+
+## 3. Key Architectural & Engineering Decisions
+
+| Date | Decision | Rationale |
+| --- | --- | --- |
+| `2026-12-08` | **Separate read-only `attendance_db.py` + pure `attendance_calc.py`** | Keeps history queries strictly read-only (`?mode=ro`, `PRAGMA query_only = ON`) and weekend-excluding math completely isolated from `db.py` writes. |
+| `2026-12-08` | **Upgrade OpenCV descriptor from `1764-D` HOG to `1844-D` HOG+LBP with CLAHE & multi-probe matching** | Fixed side-light Haar detection failure, cut directional-lighting and horizontal-flip distances sharply, and ensured `1844 != 1764` and `1844 != 128` for automatic legacy-blob detection. |
+| `2026-12-08` | **Backend-specific `OPENCV_MATCH_TOLERANCE = 0.56` (keeping dlib `FACE_MATCH_TOLERANCE = 0.5`)** | Gives `>= 0.092` genuine headroom across all 4 tested lighting conditions (`0.406`–`0.468`) while staying below the `~0.58+` non-match floor; runtime-overridable via `ATTENDANCE_OPENCV_TOLERANCE`. |
+| `2026-12-08` | **Encode `prepared_photo` (800px) on upload + `is_encoding_compatible()` on Edit->Save** | Eliminates the `0.29` resolution mismatch between 1800px upload and 800px stored JPEG, and upgrades legacy `1764-D` encodings without requiring photo re-upload. |
+| `2026-12-08` | **Git workflow: branch-per-task off `feat/updates`, Conventional Commits, explicit push/main gate** | Keeps `main` and `feat/student-attendance-history` safe while allowing multiple features to compile cleanly onto `feat/updates`. |
+| `2026-12-08` | **Doc layout: root `AGENTS.md` + `docs/PROJECT.md` + `docs/PROGRESS.md`** | Keeps root uncluttered while ensuring agents immediately find operating rules, system spec, and live progress. |
+
+---
+
+## 4. OpenCV Calibration Metrics & Known Issues
+
+### Live Webcam Lighting Benchmark (`Samiel`, `data/attendance.db`)
+
+| Lighting Condition | Baseline (`1764-D` HOG, tol `0.50`/`0.60`) | Tuned (`1844-D` HOG+LBP + CLAHE + 10 probes, tol `0.56`) | Result |
+| --- | ---: | ---: | --- |
+| 1. Normal (dark bg, lit face) | `0.413` | `0.441` | Match (margin `0.119`) |
+| 2. Light from below | `0.472` | `0.468` | Match (margin `0.092`) |
+| 3. Light from side | **Not detected** | **`0.450`** | Detection fixed + match |
+| 4. Light from above | **`0.524`** (failed `0.50`) | **`0.406`** | **`-0.118` improvement** |
+
+### Known Issues / Open Items
+- **Impostor Distance Confirmation:** Synthetic non-matching patterns measured `0.5866`–`0.6100`; real-world impostor distance with a second live face has not yet been recorded.
+- **Untracked `.codegraph/`:** Local CodeGraph index currently shows as untracked in `git status` until added to `.gitignore`.
+- **`README.md` Drift:** Still describes the pre-tuning `0.5` shared threshold and plain HOG descriptor.
+
+---
+
+## 5. Session Changelog
+
+### `2026-12-08` — Project Setup Docs & OpenCV Face Tuning
+- **Docs (`feat/updates`):** Audited entire backend, UI/CSS, and test suite; created `AGENTS.md`, `docs/PROJECT.md`, and `docs/PROGRESS.md`.
+- **Merge (`634d8b8` on `feat/updates`):** Created `feat/updates` from `feat/student-attendance-history` and merged `test/opencv-face-tuning` (`--no-ff`).
+- **OpenCV Tuning (`ba2db77` on `test/opencv-face-tuning`):**
+  - Replaced global `equalizeHist` + `+16%` outer margin + single rigid `1764-D` HOG with 3-pass CLAHE/gamma/`alt2` detection, `84% × 90%` inner-face crop, `1844-D` Coarse+Medium HOG + Spatial Uniform LBP, and 10-probe jitter+hflip matching (`match_face`).
+  - Wired `match_face` into `pages_/attendance.py` and `prepared_photo` encoding + `is_encoding_compatible` auto-re-encoding into `pages_/students.py`.
+  - Added 9 unit tests in `tests/test_face_utils.py` (`35/35` passing) and verified 4/4 live webcam lighting scans after re-saving `Samiel`.
+
+### Earlier Milestones
+- **`7cff9fd` (`feat/student-attendance-history`):** Added read-only student attendance history view (`attendance_db.py`, `attendance_calc.py`, `pages_/student_history.py`, card History buttons, and 26 unit tests in `tests/test_student_history.py`).
+- **`fd7461e` (`main`):** Initial Roll Call MVP commit.

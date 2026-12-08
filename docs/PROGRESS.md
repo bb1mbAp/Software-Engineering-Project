@@ -27,9 +27,9 @@ None — all 5 roadmap phases merged into `feat/updates`.
 ### Backlog / Next Up
 - [ ] **Streamline Attendance Camera Workflow (Flagged UX):** Reduce repeated clicks before reaching the camera on Attendance (e.g., auto-open camera or jump straight to camera on `"Scan Next"` like `"Retry Scan"`).
 - [ ] **Live Impostor Separation Check:** Scan a second person (or photo of a different person) against enrolled student `Samiel` with `ATTENDANCE_DEBUG_SCANS=1` to confirm the real-world impostor distance floor vs. `OPENCV_MATCH_TOLERANCE = 0.56`.
-- [ ] **Sync `README.md`:** Update `README.md` (currently mentions legacy `0.5` shared threshold and plain HOG) to document the tuned `1844-D` OpenCV pipeline, `0.56` tolerance, `ATTENDANCE_OPENCV_TOLERANCE`, and `ATTENDANCE_DEBUG_SCANS`.
-- [ ] **Repo Hygiene (`.gitignore`):** Add `.codegraph/` to `.gitignore` so local CodeGraph index files don't clutter `git status`.
-- [ ] **Remote Backup (`git push`):** Push `test/opencv-face-tuning` and `feat/updates` to `origin` once ready.
+- [x] **Sync `README.md`:** Update `README.md` (currently mentions legacy `0.5` shared threshold and plain HOG) to document the tuned `1844-D` OpenCV pipeline, `0.56` tolerance, `ATTENDANCE_OPENCV_TOLERANCE`, and `ATTENDANCE_DEBUG_SCANS`.
+- [x] **Repo Hygiene (`.gitignore`):** Add `.codegraph/` to `.gitignore` so local CodeGraph index files don't clutter `git status`.
+- [x] **Remote Backup (`git push`):** Push `feat/updates` to `origin` and open PR into `main`.
 - [ ] **Future Features:** Plan and branch additional features off `feat/updates` as needed before compiling a release PR.
 
 ---

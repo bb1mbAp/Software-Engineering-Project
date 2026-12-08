@@ -8,13 +8,18 @@ student per day.
 The app works with two face backends:
 
 1. **`face_recognition` / dlib** (preferred, if installed) — 128-dimensional
-   face embeddings.
-2. **OpenCV fallback** (installed by default) — Haar face detection plus a
-   normalised HOG descriptor. No dlib build required.
+   face embeddings (distance threshold `0.5`).
+2. **OpenCV fallback** (installed by default) — 3-pass CLAHE/gamma Haar face
+   detection (`alt2` fallback), tight inner face crop, a combined **1,844-D**
+   Coarse+Medium HOG + Spatial Uniform LBP descriptor, and 10-probe
+   jitter+flip matching (default distance threshold `0.56`, overridable via
+   `ATTENDANCE_OPENCV_TOLERANCE`). No dlib build required.
 
-The backend is selected automatically at start-up. Both use a distance
-threshold of `0.5`; the two descriptor formats are intentionally incompatible,
-so re-save student photos after switching backends.
+The backend is selected automatically at start-up, with a `0.05` look-alike
+ambiguity margin (`ATTENDANCE_AMBIGUITY_MARGIN`) that blocks auto-save when
+two enrolled students score too closely. Descriptor formats across backends
+and legacy versions are intentionally incompatible; opening a student via
+**Edit → Save** automatically re-encodes their stored photo.
 
 ---
 
@@ -130,20 +135,32 @@ and uses 128-D embeddings. Nothing else needs to change.
 
 ### Dashboard
 
-- Today’s date, total students, present today, and absent today are read
-  directly from SQLite.
-- The activity card lists today’s most recent check-ins.
+- Today’s date, class start summary, total students, present today, and absent
+  today are read directly from SQLite.
+- **Class Schedule** opens a modal to upload a CSV schedule or edit Mon–Fri
+  start times and late grace periods (default `15` minutes for automatic
+  **Late** detection).
+- Consecutive-absence **intervention alerts** highlight students with 3–4
+  (warning) or 5+ (high priority) consecutive unexcused weekday absences.
+- The **Activity** card lists up to 12 recent check-ins across days with dates
+  and status labels.
 
 ### Students
 
 - Search by name or student ID. Streamlit applies typed search text when you
   press **Enter** or leave the field.
-- Cards show the enrolled photo and today’s status.
+- Cards show the enrolled photo and today’s status. Click a student’s name or
+  the card’s **History** button to open their read-only **Attendance History**
+  view (weekday log, summary rate excluding excused days, and intervention
+  banner).
+- **Edit Attendance** opens a daily editor modal to manually update every
+  student’s status (`Present`, `Late`, `Excused` with required reason note, or
+  `Absent`) for any Mon–Fri date.
 - **Add Student** opens a modal. Enter a full name and unique student ID, then
   upload a photo or take one with the camera. The face profile is computed when
   you save; the photo and descriptor are stored in the database.
-- **Edit** updates the name, ID, and optionally the photo. Uploading a new photo
-  replaces the face profile.
+- **Edit** updates the name, ID, and optionally the photo (and automatically
+  re-encodes legacy/mismatched descriptors on save).
 - **Delete** asks for confirmation and removes the student’s photo, face
   profile, and attendance history.
 - The roster is paginated, six students per page.
@@ -154,14 +171,18 @@ and uses 128-D embeddings. Nothing else needs to change.
 2. Grant camera permission when the browser asks.
 3. Ask one student to face the camera in even light and click **Take Photo**.
 4. The app detects a face, matches it against enrolled profiles, and writes an
-   attendance row for today.
+   attendance row for today (marking `Late` automatically when the check-in
+   time exceeds the scheduled class start + grace period).
 5. Results:
-   - **Present** — the first check-in, with the time.
-   - **Already Present** — the student was already marked today; no duplicate
-     row is written.
+   - **Present** / **Late** — the first check-in, with timestamp and
+     `Recognition accuracy: <N>%`.
+   - **Already Present** / **Already Marked Late** — the student was already
+     marked today; no duplicate row is written.
+   - **Close Match — Retry Scan** — two enrolled students scored within the
+     ambiguity margin; auto-save is blocked with a **Retry Scan** button.
    - **Not Recognized** — no enrolled face is close enough.
    - **No Face Found**, **One Face at a Time**, or **Scanner Unavailable** —
-     recoverable scan errors with a retry button.
+     recoverable scan errors with a **Retry Scan** button.
 
 If no students are enrolled, the scanner shows a prompt to add one first.
 
@@ -170,13 +191,16 @@ If no students are enrolled, the scanner shows a prompt to add one first.
 ## Project structure
 
 ```text
-Finals_Project_SE/
+Software-Engineering-Project/
 ├── app.py                  # entry point, routing, CSS injection, DB bootstrap
-├── db.py                   # SQLite schema, auth, roster, attendance queries
+├── db.py                   # SQLite schema, auth, roster, schedule & attendance writes
+├── attendance_db.py        # strictly read-only SQLite queries for history view
+├── attendance_calc.py      # pure weekday attendance, summary & streak math
 ├── face_utils.py           # face backends, encoding cache, matching, errors
 ├── styles.css              # full custom theme and component overrides
 ├── requirements.txt
 ├── README.md
+├── AGENTS.md               # agent operating guide and architectural invariants
 ├── .streamlit/
 │   └── config.toml         # cream/navy theme, minimal toolbar
 ├── assets/                 # optional; drop logo.png/.jpg/.svg here
@@ -188,11 +212,16 @@ Finals_Project_SE/
 ├── pages_/
 │   ├── __init__.py
 │   ├── login.py            # login composition and bcrypt validation
-│   ├── dashboard.py        # metrics and activity
-│   ├── students.py         # search, pagination, add/edit/delete dialogs
+│   ├── dashboard.py        # metrics, schedule dialog, interventions, activity
+│   ├── students.py         # search, pagination, daily edit & CRUD dialogs
+│   ├── student_history.py  # strictly read-only per-student attendance history
 │   └── attendance.py       # scan → camera → result flow
+├── tests/                  # 49 automated unit tests (unittest)
+├── docs/
+│   ├── PROJECT.md          # full-system technical reference
+│   └── PROGRESS.md         # live status board, decisions, calibration metrics
 └── data/                   # created at runtime
-    └── attendance.db       # SQLite database (students, users, logs)
+    └── attendance.db       # SQLite database (students, users, schedules, logs)
 ```
 
 The `pages_` folder deliberately is not named `pages`: that keeps Streamlit’s
@@ -208,6 +237,9 @@ keyed buttons in the custom sidebar and `st.session_state["page"]`.
 | `ATTENDANCE_DB_PATH` | SQLite file location | `data/attendance.db` |
 | `ATTENDANCE_ADMIN_USERNAME` | Seeded admin username | `admin` |
 | `ATTENDANCE_ADMIN_PASSWORD` | Seeded admin password | `admin123` |
+| `ATTENDANCE_OPENCV_TOLERANCE` | Euclidean distance threshold for OpenCV fallback | `0.56` |
+| `ATTENDANCE_AMBIGUITY_MARGIN` | Minimum gap between top-1 and runner-up distances | `0.05` |
+| `ATTENDANCE_DEBUG_SCANS` | Set to `1` to log per-scan distances to stdout | `0` |
 
 Design tokens live at the top of `styles.css` (cream `#F8F6EE`, navy
 `#1B3A5C`, cards `#C5D1D8`, inputs/active pills `#B8CBDC`, slate `#5B7690`,
@@ -225,12 +257,16 @@ a connection.
 - A capture must contain exactly one usable face. A small secondary Haar
   detection (less than 30% of the main face’s area) is treated as a false
   positive; larger second faces trigger “One Face at a Time”.
-- The closest enrolled descriptor wins if its Euclidean distance is `<= 0.5`.
+- The closest enrolled descriptor wins if its Euclidean distance is `<= 0.5`
+  (`face_recognition` / dlib) or `<= 0.56` (OpenCV fallback, configurable via
+  `ATTENDANCE_OPENCV_TOLERANCE`) and the runner-up is separated by at least
+  `0.05` (`ATTENDANCE_AMBIGUITY_MARGIN`).
 - Known descriptors are cached with `st.cache_resource`, keyed by the roster
   revision. Adding, editing, or deleting a student invalidates the cache.
 - Attendance is protected by a unique `(student_id, date)` constraint. The
-  `mark_present` helper returns the original time when a student is scanned
-  twice, so repeat scans are idempotent.
+  `mark_attendance` helper resolves `present` vs `late` against the configured
+  class schedule and returns the original row on repeat scans, so repeat scans
+  are idempotent.
 - Deleting a student cascades to their attendance rows.
 
 ---
@@ -250,8 +286,9 @@ of Streamlit itself):
   is a demo-grade recogniser and is sensitive to pose, lighting, and image
   quality. `face_recognition` is noticeably better. Enrol clear, front-facing,
   single-face photos.
-- **Switching backends requires re-saving photos.** Fallback descriptors are
-  1,764-D; `face_recognition` descriptors are 128-D.
+- **Switching backends requires re-saving photos.** OpenCV fallback descriptors
+  are 1,844-D; `face_recognition` descriptors are 128-D. Opening **Edit → Save**
+  auto-re-encodes the stored photo.
 - **Search applies on Enter or blur.** Streamlit text inputs rerun the script
   when the value is committed, not on every keystroke. A custom component would
   be needed for live filtering.
@@ -269,10 +306,10 @@ of Streamlit itself):
 - **SQLite is single-node.** It is appropriate for a classroom laptop, not for
   many concurrent writers or a distributed deployment. Photos are stored as
   BLOBs, so the database grows with the roster.
-- **No automated test suite is bundled.** The flows were exercised manually
-  with Streamlit and a browser-driven camera. A production version should add
-  unit tests around `db.py`, `face_utils.py`, and the attendance idempotency
-  guarantee.
+- **Automated unit tests (`49` tests):** Run `python -m unittest discover -s tests -v`
+  to verify read-only history isolation, weekday/streak math, OpenCV descriptor
+  and ambiguity matching, schedule/late detection, and manual attendance edits.
+  Live webcam/browser flows remain verified manually at `http://localhost:8501`.
 
 ### Pixel-perfect fidelity
 

@@ -106,10 +106,7 @@ def _recognize_capture(image_bytes: bytes) -> dict[str, Any]:
     known_faces = face_utils.load_known_faces(revision)
 
     try:
-        encoding = face_utils.compute_face_encoding(image_bytes)
-        match = face_utils.find_best_match(
-            encoding, known_faces, tolerance=face_utils.FACE_MATCH_TOLERANCE
-        )
+        match = face_utils.match_face(image_bytes, known_faces)
     except face_utils.FaceProcessingError as exc:
         title, note = _ERROR_COPY.get(
             exc.code, ("Not Recognized", "Please try again.")

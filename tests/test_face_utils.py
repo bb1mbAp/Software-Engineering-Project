@@ -176,5 +176,123 @@ class TestMultiProbeMatching(unittest.TestCase):
             self.assertIsNone(face_utils.match_face(image_bytes, []))
 
 
+class TestAccuracyAndAmbiguityRetry(unittest.TestCase):
+    def test_distance_to_confidence_and_ambiguity_margin_env(self) -> None:
+        self.assertEqual(face_utils.distance_to_confidence(0.0, backend="opencv"), 100)
+        self.assertEqual(face_utils.distance_to_confidence(0.41, backend="opencv"), 92)
+        self.assertEqual(face_utils.distance_to_confidence(0.56, backend="opencv"), 84)
+        self.assertEqual(
+            face_utils.distance_to_confidence(2.0, backend="opencv"), 0
+        )
+        self.assertEqual(
+            face_utils.distance_to_confidence(0.5, backend="face_recognition"), 50
+        )
+
+        with patch.dict(
+            os.environ, {face_utils.AMBIGUITY_MARGIN_ENV_VAR: "0.08"}, clear=False
+        ):
+            self.assertAlmostEqual(face_utils.ambiguity_margin(), 0.08, places=5)
+        for bad in ("nope", "-0.1"):
+            with patch.dict(
+                os.environ, {face_utils.AMBIGUITY_MARGIN_ENV_VAR: bad}, clear=False
+            ):
+                self.assertEqual(
+                    face_utils.ambiguity_margin(), face_utils.AMBIGUITY_MARGIN
+                )
+
+    def test_find_best_match_flags_close_lookalike_and_clears_when_separated(
+        self,
+    ) -> None:
+        dim = face_utils.OPENCV_ENCODING_SIZE
+        probe = np.zeros(dim, dtype=np.float32)
+        probe[0] = 1.0
+
+        # Construct two unit vectors near probe: dist ~0.20 and ~0.22 (gap 0.02 < 0.05)
+        def _vec_at_dist(d: float, axis: int) -> np.ndarray:
+            cos_sim = 1.0 - (d * d) / 2.0
+            sin_val = float(np.sqrt(max(0.0, 1.0 - cos_sim * cos_sim)))
+            v = np.zeros(dim, dtype=np.float32)
+            v[0] = cos_sim
+            v[axis] = sin_val
+            return v
+
+        close_known = [
+            {"id": 1, "name": "Twin A", "encoding": _vec_at_dist(0.20, 1)},
+            {"id": 2, "name": "Twin B", "encoding": _vec_at_dist(0.22, 2)},
+        ]
+        amb = face_utils.find_best_match(probe, close_known, tolerance=0.56)
+        self.assertIsNotNone(amb)
+        assert amb is not None
+        self.assertTrue(amb.ambiguous)
+        self.assertEqual(amb.name, "Twin A")
+        self.assertEqual(amb.runner_up_name, "Twin B")
+        self.assertIsNotNone(amb.runner_up_distance)
+        self.assertGreater(amb.confidence, 90)
+
+        # Well-separated runner-up (gap 0.25 >= 0.05) -> not ambiguous
+        clear_known = [
+            {"id": 1, "name": "Ada", "encoding": _vec_at_dist(0.20, 1)},
+            {"id": 2, "name": "Alan", "encoding": _vec_at_dist(0.45, 2)},
+        ]
+        clear = face_utils.find_best_match(probe, clear_known, tolerance=0.56)
+        self.assertIsNotNone(clear)
+        assert clear is not None
+        self.assertFalse(clear.ambiguous)
+        self.assertIsNone(clear.runner_up_name)
+
+        # Single-student roster -> never ambiguous
+        single = face_utils.find_best_match(probe, [clear_known[0]], tolerance=0.56)
+        self.assertIsNotNone(single)
+        assert single is not None
+        self.assertFalse(single.ambiguous)
+
+    def test_attendance_capture_blocks_save_on_ambiguous_and_shows_accuracy(
+        self,
+    ) -> None:
+        from tests.test_student_history import _stubbed_ui_modules
+        import importlib
+
+        with _stubbed_ui_modules() as env:
+            attendance_mod = importlib.import_module("pages_.attendance")
+            fu = importlib.import_module("face_utils")
+
+            amb_match = fu.FaceMatch(
+                student_id=1,
+                name="Twin A",
+                distance=0.20,
+                confidence=98,
+                ambiguous=True,
+                runner_up_name="Twin B",
+                runner_up_distance=0.22,
+            )
+            with (
+                patch.object(fu, "load_known_faces", return_value=[{"id": 1}]),
+                patch.object(fu, "match_face", return_value=amb_match),
+                patch.object(env.db, "mark_present") as mock_mark,
+            ):
+                res = attendance_mod._recognize_capture(b"fake")
+            self.assertEqual(res["kind"], "ambiguous")
+            self.assertIn("Twin A or Twin B", res["subtitle"])
+            self.assertIn("98%", res["note"])
+            mock_mark.assert_not_called()
+
+            clear_match = fu.FaceMatch(
+                student_id=1, name="Ada", distance=0.30, confidence=96, ambiguous=False
+            )
+            with (
+                patch.object(fu, "load_known_faces", return_value=[{"id": 1}]),
+                patch.object(fu, "match_face", return_value=clear_match),
+                patch.object(
+                    env.db, "mark_present", return_value=(True, "08:05:00")
+                ) as mock_mark2,
+            ):
+                ok_res = attendance_mod._recognize_capture(b"fake")
+            mock_mark2.assert_called_once_with(1)
+            self.assertEqual(ok_res["kind"], "present")
+            self.assertEqual(ok_res["confidence"], 96)
+            html = attendance_mod._result_lines(ok_res)
+            self.assertIn("Recognition accuracy: 96%", html)
+
+
 if __name__ == "__main__":
     unittest.main()

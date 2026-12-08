@@ -73,12 +73,19 @@ def _result_lines(result: dict[str, Any]) -> str:
     if kind in {"present", "already"}:
         name = cards.escape(result.get("name", "Student"))
         status = "Present" if kind == "present" else "Already Present"
+        confidence = result.get("confidence")
+        accuracy_markup = (
+            f'<div class="scan-result-note">Recognition accuracy: {int(confidence)}%</div>'
+            if confidence is not None
+            else ""
+        )
         return cards.html_block(
             f"""
             <div class="scan-result" role="status" aria-live="polite">
                 <div class="scan-result-line scan-result-name">{name}</div>
                 <div class="scan-result-line">{status}</div>
                 <div class="scan-result-line">{cards.escape(result.get("time", ""))}</div>
+                {accuracy_markup}
             </div>
             """
         )
@@ -139,6 +146,18 @@ def _recognize_capture(image_bytes: bytes) -> dict[str, Any]:
             ),
         }
 
+    if match.ambiguous:
+        return {
+            "kind": "ambiguous",
+            "title": "Close Match — Retry Scan",
+            "subtitle": f"{match.name} or {match.runner_up_name}",
+            "note": (
+                f"Recognition accuracy: {match.confidence}% — two students look similar. "
+                "Retry in even light."
+            ),
+            "confidence": match.confidence,
+        }
+
     try:
         created, timestamp = db.mark_present(match.student_id)
     except Exception:
@@ -153,6 +172,7 @@ def _recognize_capture(image_bytes: bytes) -> dict[str, Any]:
         "kind": "present" if created else "already",
         "name": match.name,
         "time": db.format_time(timestamp),
+        "confidence": match.confidence,
     }
 
 
@@ -248,14 +268,17 @@ def render() -> None:
                             "subtitle": "Try again",
                         }
                         st.markdown(_result_lines(result), unsafe_allow_html=True)
-                        retry = result.get("kind") in {"error", "unknown"}
+                        retry = result.get("kind") in {"error", "unknown", "ambiguous"}
                         if st.button(
-                            "SCAN again" if retry else "Scan next",
+                            "Retry Scan" if retry else "Scan Next",
                             key="scan_again",
                             type="primary",
                             width="content",
                         ):
-                            _scan_again()
+                            if retry:
+                                _start_camera()
+                            else:
+                                _scan_again()
 
         if face_utils.recognition_backend() is None:
             st.markdown(

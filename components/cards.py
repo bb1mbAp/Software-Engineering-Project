@@ -228,6 +228,8 @@ def history_table_card(records: Sequence[Mapping[str, Any]]) -> str:
                 pill_class, status_label = "status-pill--present", "Present"
             elif raw_status == "late":
                 pill_class, status_label = "status-pill--late", "Late"
+            elif raw_status == "excused":
+                pill_class, status_label = "status-pill--excused", "Excused"
             else:
                 pill_class, status_label = "status-pill--absent", "Absent"
             formatted_date = format_date(record.get("date")) or "—"
@@ -238,11 +240,17 @@ def history_table_card(records: Sequence[Mapping[str, Any]]) -> str:
                 display_time = "Not recorded"
             else:
                 display_time = "—"
+            raw_note = record.get("note")
+            note_markup = (
+                f'<div class="history-note">Note: {escape(raw_note)}</div>'
+                if raw_note and str(raw_note).strip()
+                else ""
+            )
 
             rows_markup.append(
                 f"""
                 <div class="history-row">
-                    <div class="history-date">{escape(formatted_date)}</div>
+                    <div class="history-date">{escape(formatted_date)}{note_markup}</div>
                     <div class="history-status">
                         <span class="status-pill {pill_class}">{status_label}</span>
                     </div>

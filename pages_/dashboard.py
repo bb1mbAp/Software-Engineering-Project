@@ -122,9 +122,11 @@ def render() -> None:
         try:
             metrics = db.dashboard_metrics()
             events = db.recent_activity(limit=12)
+            alerts = db.students_needing_intervention()
         except Exception:
             metrics = {"total": 0, "present": 0, "absent": 0}
             events = []
+            alerts = []
             st.markdown(
                 cards.inline_alert(
                     "We couldn’t load today’s figures. Refresh the page to try again."
@@ -145,5 +147,14 @@ def render() -> None:
                         cards.stat_card(label, cards.format_count(value)),
                         unsafe_allow_html=True,
                     )
+
+        for alert in alerts[:5]:
+            st.markdown(
+                cards.inline_alert(
+                    f"{alert['name']} ({alert['streak']} days): {alert['message']}",
+                    tone="error" if alert["level"] == "high" else "info",
+                ),
+                unsafe_allow_html=True,
+            )
 
         st.markdown(cards.activity_card(events), unsafe_allow_html=True)

@@ -87,6 +87,7 @@ def init_db() -> None:
                 date TEXT NOT NULL,
                 time TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'present',
+                note TEXT,
                 FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
                 UNIQUE (student_id, date)
             );
@@ -104,6 +105,13 @@ def init_db() -> None:
             );
             """
         )
+
+        log_cols = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(attendance_logs)").fetchall()
+        }
+        if "note" not in log_cols:
+            connection.execute("ALTER TABLE attendance_logs ADD COLUMN note TEXT")
 
         admin_exists = connection.execute(
             "SELECT 1 FROM users WHERE username = ?",
@@ -217,7 +225,8 @@ def list_students_with_status(
             s.photo,
             s.created_at,
             COALESCE(a.status, 'absent') AS status,
-            a.time AS marked_time
+            a.time AS marked_time,
+            a.note AS note
         FROM students AS s
         LEFT JOIN attendance_logs AS a
             ON a.student_id = s.id AND a.date = ?
@@ -526,6 +535,146 @@ def mark_present(student_id: int, attendance_date: str | None = None) -> tuple[b
     """Mark a student attended once per day (thin wrapper over ``mark_attendance``)."""
     created, timestamp, _ = mark_attendance(student_id, attendance_date)
     return created, timestamp
+
+
+VALID_ATTENDANCE_STATUSES = ("present", "late", "excused", "absent")
+
+
+def set_attendance_status(
+    student_id: int,
+    attendance_date: str,
+    status: str,
+    *,
+    note: str = "",
+    timestamp: str | None = None,
+) -> None:
+    """Manually set or clear a student's attendance status for a weekday."""
+    date_str = str(attendance_date or "").strip()
+    try:
+        parsed_date = datetime.strptime(date_str, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError("Please choose a valid date (YYYY-MM-DD).") from exc
+    if parsed_date.weekday() >= 5:
+        raise ValueError("Attendance can only be edited for weekdays (Mon–Fri).")
+
+    clean_status = str(status or "").strip().lower()
+    if clean_status not in VALID_ATTENDANCE_STATUSES:
+        raise ValueError(f"Invalid attendance status '{status}'.")
+
+    clean_note = str(note or "").strip()
+
+    with _connect() as connection:
+        if clean_status == "absent":
+            connection.execute(
+                "DELETE FROM attendance_logs WHERE student_id = ? AND date = ?",
+                (int(student_id), date_str),
+            )
+            return
+
+        if clean_status == "excused":
+            if not clean_note:
+                raise ValueError("Please enter a short reason for the excused absence.")
+            connection.execute(
+                """
+                INSERT INTO attendance_logs (student_id, date, time, status, note)
+                VALUES (?, ?, '', 'excused', ?)
+                ON CONFLICT(student_id, date) DO UPDATE SET
+                    status = 'excused',
+                    time = '',
+                    note = excluded.note
+                """,
+                (int(student_id), date_str, clean_note),
+            )
+            return
+
+        ts = timestamp if timestamp is not None else current_time_iso()
+        stored_note = clean_note or None
+        if timestamp is not None:
+            connection.execute(
+                """
+                INSERT INTO attendance_logs (student_id, date, time, status, note)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(student_id, date) DO UPDATE SET
+                    status = excluded.status,
+                    time = excluded.time,
+                    note = excluded.note
+                """,
+                (int(student_id), date_str, ts, clean_status, stored_note),
+            )
+        else:
+            connection.execute(
+                """
+                INSERT INTO attendance_logs (student_id, date, time, status, note)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(student_id, date) DO UPDATE SET
+                    status = excluded.status,
+                    time = CASE
+                        WHEN attendance_logs.time != '' THEN attendance_logs.time
+                        ELSE excluded.time
+                    END,
+                    note = excluded.note
+                """,
+                (int(student_id), date_str, ts, clean_status, stored_note),
+            )
+
+
+def mark_excused(student_id: int, attendance_date: str, note: str) -> None:
+    """Record or update an excused absence with an instructor reason note."""
+    set_attendance_status(student_id, attendance_date, "excused", note=note)
+
+
+def students_needing_intervention() -> list[dict[str, Any]]:
+    """Return students with 3+ consecutive unexcused weekday absences."""
+    import attendance_calc
+
+    # ponytail: full-table scan for classroom-sized rosters; move to SQL window query if roster exceeds ~500 students
+    with _connect() as connection:
+        date_rows = connection.execute(
+            "SELECT DISTINCT date FROM attendance_logs WHERE date IS NOT NULL ORDER BY date DESC"
+        ).fetchall()
+        student_rows = connection.execute(
+            "SELECT id, name, student_code, created_at FROM students ORDER BY name COLLATE NOCASE, id"
+        ).fetchall()
+        try:
+            log_rows = connection.execute(
+                "SELECT student_id, date, time, status, note FROM attendance_logs"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            log_rows = connection.execute(
+                "SELECT student_id, date, time, status FROM attendance_logs"
+            ).fetchall()
+
+    active_dates = [str(row["date"]) for row in date_rows if row["date"]]
+    if not active_dates or not student_rows:
+        return []
+
+    logs_by_student: dict[int, list[dict[str, Any]]] = {}
+    for row in log_rows:
+        logs_by_student.setdefault(int(row["student_id"]), []).append(dict(row))
+
+    flagged: list[dict[str, Any]] = []
+    for student in student_rows:
+        sid = int(student["id"])
+        records = attendance_calc.build_student_history(
+            active_dates, logs_by_student.get(sid, [])
+        )
+        streak = attendance_calc.consecutive_absence_streak(
+            records, enrolled_date=student["created_at"]
+        )
+        suggestion = attendance_calc.intervention_suggestion(streak)
+        if suggestion is not None:
+            flagged.append(
+                {
+                    "id": sid,
+                    "name": str(student["name"]),
+                    "student_code": str(student["student_code"]),
+                    "streak": streak,
+                    "level": suggestion["level"],
+                    "message": suggestion["message"],
+                }
+            )
+    flagged.sort(key=lambda item: (-int(item["streak"]), item["name"].lower()))
+    return flagged
 
 
 def dashboard_metrics(attendance_date: str | None = None) -> dict[str, int]:

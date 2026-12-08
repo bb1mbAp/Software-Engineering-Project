@@ -139,10 +139,21 @@ def fetch_student_attendance_logs(
             return []
         try:
             rows = connection.execute(
-                "SELECT id, student_id, date, time, status FROM attendance_logs "
+                "SELECT id, student_id, date, time, status, note FROM attendance_logs "
                 "WHERE student_id = ? ORDER BY date DESC, time ASC, id ASC",
                 (parsed_id,),
             ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "note" not in str(exc).lower():
+                return []
+            try:
+                rows = connection.execute(
+                    "SELECT id, student_id, date, time, status FROM attendance_logs "
+                    "WHERE student_id = ? ORDER BY date DESC, time ASC, id ASC",
+                    (parsed_id,),
+                ).fetchall()
+            except sqlite3.Error:
+                return []
         except sqlite3.Error:
             return []
     return [dict(row) for row in rows]
@@ -165,11 +176,20 @@ def fetch_attendance_snapshot(
                 "SELECT DISTINCT date FROM attendance_logs "
                 "WHERE date IS NOT NULL ORDER BY date DESC"
             ).fetchall()
-            log_rows = connection.execute(
-                "SELECT id, student_id, date, time, status FROM attendance_logs "
-                "WHERE student_id = ? ORDER BY date DESC, time ASC, id ASC",
-                (parsed_id,),
-            ).fetchall()
+            try:
+                log_rows = connection.execute(
+                    "SELECT id, student_id, date, time, status, note FROM attendance_logs "
+                    "WHERE student_id = ? ORDER BY date DESC, time ASC, id ASC",
+                    (parsed_id,),
+                ).fetchall()
+            except sqlite3.OperationalError as exc:
+                if "note" not in str(exc).lower():
+                    raise
+                log_rows = connection.execute(
+                    "SELECT id, student_id, date, time, status FROM attendance_logs "
+                    "WHERE student_id = ? ORDER BY date DESC, time ASC, id ASC",
+                    (parsed_id,),
+                ).fetchall()
         except sqlite3.Error:
             return ([], [])
 

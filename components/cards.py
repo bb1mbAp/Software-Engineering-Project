@@ -8,7 +8,7 @@ import textwrap
 from typing import Any, Mapping, Sequence
 
 from attendance_calc import format_date
-from db import format_time
+from db import format_time, today_iso
 
 
 def escape(value: Any) -> str:
@@ -54,17 +54,37 @@ def stat_card(label: str, value: int | str) -> str:
     )
 
 
+def _activity_action_text(status: Any) -> str:
+    normalized = str(status or "present").strip().lower()
+    if normalized == "late":
+        return "marked late"
+    if normalized == "excused":
+        return "excused"
+    return "marked present"
+
+
+def _activity_timestamp(event: Mapping[str, Any], today: str) -> str:
+    raw_date = event.get("date")
+    time_label = format_time(event.get("time")) if event.get("time") else ""
+    if raw_date:
+        date_str = str(raw_date).strip()
+        date_label = "Today" if date_str == today else (format_date(date_str) or date_str)
+        return f"{date_label} · {time_label}" if time_label else date_label
+    return time_label or format_time(event.get("time"))
+
+
 def activity_card(events: Sequence[Mapping[str, Any]]) -> str:
     """Build the dashboard activity card with a friendly empty state."""
     if events:
+        today = today_iso()
         rows = "".join(
             f"""
             <div class="activity-row">
                 <div class="activity-copy">
                     <strong>{escape(event.get("name", "Unknown"))}</strong>
-                    <span> marked present</span>
+                    <span> {escape(_activity_action_text(event.get("status")))}</span>
                 </div>
-                <time class="activity-time">{escape(format_time(event.get("time")))}</time>
+                <time class="activity-time">{escape(_activity_timestamp(event, today))}</time>
             </div>
             """
             for event in events
@@ -74,8 +94,8 @@ def activity_card(events: Sequence[Mapping[str, Any]]) -> str:
         body = """
         <div class="activity-empty">
             <span class="activity-empty-mark" aria-hidden="true">◎</span>
-            <div class="activity-empty-title">No check-ins yet today.</div>
-            <span class="activity-empty-copy">Scan a student to start today’s activity.</span>
+            <div class="activity-empty-title">No recent activity yet.</div>
+            <span class="activity-empty-copy">Scan a student to start recording attendance.</span>
         </div>
         """
 
@@ -104,15 +124,9 @@ def photo_data_uri(photo: bytes | None) -> str | None:
     return f"data:{mime};base64,{base64.b64encode(photo).decode('ascii')}"
 
 
-def student_card_content(student: Mapping[str, Any]) -> str:
-    """Markup for a student card's photo and copy.
-
-    The edit and delete widgets are actual Streamlit buttons positioned over
-    this markup by CSS, keeping keyboard controls real while preserving the
-    exact card appearance.
-    """
+def student_card_photo(student: Mapping[str, Any]) -> str:
+    """Markup for a student card's photo or initials fallback."""
     name = escape(student.get("name", "Student"))
-    status = str(student.get("status", "absent")).capitalize()
     photo_uri = photo_data_uri(student.get("photo"))
 
     if photo_uri:
@@ -129,12 +143,29 @@ def student_card_content(student: Mapping[str, Any]) -> str:
             '<span class="sr-only">No photo available</span>'
         )
 
+    return html_block(f'<div class="student-photo">{photo}</div>')
+
+
+def student_card_status(student: Mapping[str, Any]) -> str:
+    """Markup for a student card's daily attendance status line."""
+    status = str(student.get("status", "absent")).capitalize()
+    return html_block(f'<div class="student-status">{escape(status)} today</div>')
+
+
+def student_card_content(student: Mapping[str, Any]) -> str:
+    """Markup for a student card's photo and copy.
+
+    The edit and delete widgets are actual Streamlit buttons positioned over
+    this markup by CSS, keeping keyboard controls real while preserving the
+    exact card appearance.
+    """
+    name = escape(student.get("name", "Student"))
     return html_block(
         f"""
         <div class="student-card-content">
-            <div class="student-photo">{photo}</div>
+            {student_card_photo(student)}
             <div class="student-name">{name}</div>
-            <div class="student-status">{escape(status)} today</div>
+            {student_card_status(student)}
         </div>
         """
     )

@@ -16,9 +16,10 @@
 | Student Attendance History | `feat/student-attendance-history` (`7cff9fd`) | Read-only `attendance_db.py`, pure weekday `attendance_calc.py`, `student_history.py`, card History buttons | `26/26` unit tests |
 | OpenCV Face Matching Diagnostics & Tuning | `test/opencv-face-tuning` (`ba2db77`) -> merged into `feat/updates` (`634d8b8`) | 3-pass CLAHE + gamma + `alt2` Haar detection, tight inner crop, `1844-D` Coarse+Medium HOG + Spatial Uniform LBP, 10-probe jitter+flip matching, `0.56` tolerance + env override, auto-re-encode on Edit->Save | `35/35` unit tests + **4/4** live webcam lighting scans |
 | Project Documentation & Agent Setup | `feat/updates` | Added root `AGENTS.md`, full-system `docs/PROJECT.md`, and combined `docs/PROGRESS.md` | `35/35` unit tests; committed on `feat/updates` |
+| Phase 1 — History & Activity UX | `feat/history-and-activity-ux` -> merged into `feat/updates` | Clickable student names opening attendance history (`student_name_{id}`) + multi-day Recent Activity on Dashboard | `38/38` unit tests + manual UI check |
 
 ### In Progress
-- None (ready for next feature or backlog item on `feat/updates`).
+- None (branching Phase 2 off `feat/updates`).
 
 ### Backlog / Next Up
 - [ ] **Live Impostor Separation Check:** Scan a second person (or photo of a different person) against enrolled student `Samiel` with `ATTENDANCE_DEBUG_SCANS=1` to confirm the real-world impostor distance floor vs. `OPENCV_MATCH_TOLERANCE = 0.56`.
@@ -79,6 +80,7 @@
 ## 5. Session Changelog
 
 ### `2026-12-08` — Project Setup Docs & OpenCV Face Tuning
+- **Phase 1 UX (`feat/history-and-activity-ux` -> `feat/updates`):** Made student names clickable on student cards (`student_name_{id}` -> `_open_student_history`, preserving `history_student_{id}` CSS/a11y contract), expanded `db.recent_activity()` and `cards.activity_card()` to display multi-day check-ins with dates and status-aware copy, and added 3 unit tests in `tests/test_phase1_ux.py` (`38/38` passing).
 - **`/learn` pass (`feat/updates`):** Persisted `flash`/`flash_lite` read-only subagent delegation in global `~/.gemini/GEMINI.md` and logged OpenCV diagnostic lessons learned in `docs/PROGRESS.md`.
 - **Docs (`feat/updates`):** Audited entire backend, UI/CSS, and test suite; created `AGENTS.md`, `docs/PROJECT.md`, and `docs/PROGRESS.md`.
 - **Merge (`634d8b8` on `feat/updates`):** Created `feat/updates` from `feat/student-attendance-history` and merged `test/opencv-face-tuning` (`--no-ff`).

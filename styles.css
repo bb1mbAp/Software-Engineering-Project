@@ -1397,6 +1397,11 @@ div[class*="st-key-history_student_"] {
     color: var(--error);
 }
 
+.status-pill--late {
+    background: rgba(180, 114, 24, 0.16);
+    color: #8a5308;
+}
+
 .history-time {
     color: var(--slate);
     font-size: 13px;

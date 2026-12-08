@@ -223,16 +223,18 @@ def history_table_card(records: Sequence[Mapping[str, Any]]) -> str:
         rows_markup = []
         for record in records:
             raw_status = str(record.get("status", "absent")).strip().lower()
-            is_present = raw_status == "present"
-            pill_class = (
-                "status-pill--present" if is_present else "status-pill--absent"
-            )
-            status_label = "Present" if is_present else "Absent"
+            is_attended = raw_status in {"present", "late"}
+            if raw_status == "present":
+                pill_class, status_label = "status-pill--present", "Present"
+            elif raw_status == "late":
+                pill_class, status_label = "status-pill--late", "Late"
+            else:
+                pill_class, status_label = "status-pill--absent", "Absent"
             formatted_date = format_date(record.get("date")) or "—"
             formatted_time = format_time(record.get("time"))
             if formatted_time:
                 display_time = formatted_time
-            elif is_present:
+            elif is_attended:
                 display_time = "Not recorded"
             else:
                 display_time = "—"

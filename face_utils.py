@@ -10,6 +10,7 @@ classroom demo, not for security-critical identification.
 from __future__ import annotations
 
 import io
+import os
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -32,10 +33,28 @@ except Exception:
 
 
 FACE_MATCH_TOLERANCE = 0.5
+OPENCV_MATCH_TOLERANCE = 0.56
+OPENCV_TOLERANCE_ENV_VAR = "ATTENDANCE_OPENCV_TOLERANCE"
+FACE_RECOGNITION_ENCODING_SIZE = 128
+OPENCV_ENCODING_SIZE = 1844
 FACE_RECOGNITION_AVAILABLE = _face_recognition is not None
 OPENCV_AVAILABLE = _cv2 is not None
 MAX_ENCODING_EDGE = 1800
 MAX_SAVED_PHOTO_EDGE = 800
+_OPENCV_PROBE_OFFSETS: tuple[tuple[float, float, float], ...] = (
+    (0.0, 0.0, 1.0),
+    (-0.04, 0.0, 1.0),
+    (0.04, 0.0, 1.0),
+    (0.0, -0.04, 1.0),
+    (0.0, 0.04, 1.0),
+    (0.0, 0.0, 0.94),
+    (0.0, 0.0, 1.06),
+)
+_OPENCV_FLIP_OFFSETS: tuple[tuple[float, float, float], ...] = (
+    (0.0, 0.0, 1.0),
+    (-0.04, 0.0, 1.0),
+    (0.04, 0.0, 1.0),
+)
 
 
 class FaceProcessingError(Exception):
@@ -73,6 +92,50 @@ def backend_label() -> str:
         None: "unavailable",
     }
     return labels[recognition_backend()]
+
+
+def opencv_match_tolerance() -> float:
+    """Return the OpenCV match threshold, honouring an optional env override."""
+    raw = os.getenv(OPENCV_TOLERANCE_ENV_VAR, "").strip()
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            return OPENCV_MATCH_TOLERANCE
+        if value > 0:
+            return value
+    return OPENCV_MATCH_TOLERANCE
+
+
+def active_match_tolerance(backend: str | None = None) -> float:
+    """Return the default L2 distance tolerance for the active backend."""
+    active = recognition_backend() if backend is None else backend
+    if active == "opencv":
+        return opencv_match_tolerance()
+    return FACE_MATCH_TOLERANCE
+
+
+def expected_encoding_size(backend: str | None = None) -> int | None:
+    """Return the expected 1-D vector length for ``backend``."""
+    active = recognition_backend() if backend is None else backend
+    if active == "face_recognition":
+        return FACE_RECOGNITION_ENCODING_SIZE
+    if active == "opencv":
+        return OPENCV_ENCODING_SIZE
+    return None
+
+
+def is_encoding_compatible(
+    blob: bytes | None, backend: str | None = None
+) -> bool:
+    """Return True when ``blob`` decodes to an embedding for the active backend."""
+    encoding = deserialize_encoding(blob)
+    if encoding is None or encoding.size == 0:
+        return False
+    expected = expected_encoding_size(backend)
+    if expected is None:
+        return True
+    return int(encoding.size) == expected
 
 
 def _decode_rgb(image_bytes: bytes) -> np.ndarray:
@@ -160,38 +223,110 @@ def _face_recognition_encoding(rgb: np.ndarray) -> np.ndarray:
     return np.asarray(encodings[0], dtype=np.float32)
 
 
-@lru_cache(maxsize=1)
-def _haar_cascade() -> Any:
+@lru_cache(maxsize=4)
+def _haar_cascade(
+    filename: str = "haarcascade_frontalface_default.xml",
+) -> Any:
     if _cv2 is None:
         return None
-    path = _cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+    path = _cv2.data.haarcascades + filename
     cascade = _cv2.CascadeClassifier(path)
     return None if cascade.empty() else cascade
 
 
-def _opencv_encoding(rgb: np.ndarray) -> np.ndarray:
-    """Create a normalised HOG descriptor from one detected face."""
+@lru_cache(maxsize=1)
+def _uniform_lbp_lut() -> np.ndarray:
+    """Map each 8-bit LBP code to one of 59 uniform-pattern bins."""
+    lut = np.full(256, 58, dtype=np.uint8)
+    bin_index = 0
+    for code in range(256):
+        bits = [(code >> shift) & 1 for shift in range(8)]
+        transitions = sum(bits[i] != bits[(i + 1) % 8] for i in range(8))
+        if transitions <= 2:
+            lut[code] = bin_index
+            bin_index += 1
+    return lut
+
+
+@lru_cache(maxsize=1)
+def _gamma_lift_lut() -> np.ndarray:
+    """Precomputed gamma=0.65 table to lift shadows on dim/side-lit frames."""
+    return np.array(
+        [min(255, int(((value / 255.0) ** 0.65) * 255)) for value in range(256)],
+        dtype=np.uint8,
+    )
+
+
+def _spatial_uniform_lbp(face_64: np.ndarray) -> np.ndarray:
+    """Compute an L2-normalised 4x4 spatial grid of 59-bin uniform LBP histograms."""
+    center = face_64[1:-1, 1:-1]
+    code = (
+        ((face_64[0:-2, 0:-2] >= center).astype(np.uint8) << 7)
+        | ((face_64[0:-2, 1:-1] >= center).astype(np.uint8) << 6)
+        | ((face_64[0:-2, 2:] >= center).astype(np.uint8) << 5)
+        | ((face_64[1:-1, 2:] >= center).astype(np.uint8) << 4)
+        | ((face_64[2:, 2:] >= center).astype(np.uint8) << 3)
+        | ((face_64[2:, 1:-1] >= center).astype(np.uint8) << 2)
+        | ((face_64[2:, 0:-2] >= center).astype(np.uint8) << 1)
+        | ((face_64[1:-1, 0:-2] >= center).astype(np.uint8) << 0)
+    )
+    mapped = _uniform_lbp_lut()[code]
+    ys = np.linspace(0, mapped.shape[0], 5, dtype=int)
+    xs = np.linspace(0, mapped.shape[1], 5, dtype=int)
+    cells: list[np.ndarray] = []
+    for row in range(4):
+        for col in range(4):
+            patch = mapped[ys[row] : ys[row + 1], xs[col] : xs[col + 1]]
+            hist = np.bincount(patch.ravel(), minlength=59).astype(np.float32)
+            hist /= float(np.linalg.norm(hist)) + 1e-6
+            cells.append(hist)
+    descriptor = np.concatenate(cells)
+    return descriptor / (float(np.linalg.norm(descriptor)) + 1e-8)
+
+
+def _detect_opencv_face(gray: np.ndarray) -> tuple[int, int, int, int]:
+    """Detect a single face with CLAHE + multi-pass Haar fallbacks."""
     if _cv2 is None:
         raise FaceProcessingError(
             "Face recognition isn't available. Install face_recognition or OpenCV.",
             "backend_unavailable",
         )
-    cascade = _haar_cascade()
-    if cascade is None:
+    primary = _haar_cascade("haarcascade_frontalface_default.xml")
+    if primary is None:
         raise FaceProcessingError(
             "The OpenCV face model couldn't load. Reinstall opencv-python-headless.",
             "backend_error",
         )
 
     try:
-        gray = _cv2.cvtColor(rgb, _cv2.COLOR_RGB2GRAY)
-        equalised = _cv2.equalizeHist(gray)
-        faces = cascade.detectMultiScale(
-            equalised,
+        clahe_primary = _cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        faces = primary.detectMultiScale(
+            clahe_primary.apply(gray),
             scaleFactor=1.08,
             minNeighbors=6,
             minSize=(64, 64),
         )
+        if len(faces) == 0:
+            clahe_strong = _cv2.createCLAHE(clipLimit=3.5, tileGridSize=(6, 6))
+            lifted = _cv2.LUT(gray, _gamma_lift_lut())
+            faces = primary.detectMultiScale(
+                clahe_strong.apply(lifted),
+                scaleFactor=1.06,
+                minNeighbors=4,
+                minSize=(56, 56),
+            )
+        if len(faces) == 0:
+            alt_cascade = _haar_cascade("haarcascade_frontalface_alt2.xml")
+            if alt_cascade is not None:
+                clahe_strong = _cv2.createCLAHE(
+                    clipLimit=3.5, tileGridSize=(6, 6)
+                )
+                faces = alt_cascade.detectMultiScale(
+                    clahe_strong.apply(gray),
+                    scaleFactor=1.06,
+                    minNeighbors=4,
+                    minSize=(56, 56),
+                )
     except Exception as exc:
         raise FaceProcessingError(
             "Face detection couldn't start. Please try again.", "backend_error"
@@ -220,26 +355,97 @@ def _opencv_encoding(rgb: np.ndarray) -> np.ndarray:
         faces = [ranked[0]]
 
     x, y, width, height = (int(value) for value in faces[0])
-    margin = int(min(width, height) * 0.16)
-    x0 = max(0, x - margin)
-    y0 = max(0, y - margin)
-    x1 = min(gray.shape[1], x + width + margin)
-    y1 = min(gray.shape[0], y + height + margin)
-    face = _cv2.resize(
-        _cv2.equalizeHist(gray[y0:y1, x0:x1]), (64, 64), interpolation=_cv2.INTER_AREA
-    )
+    return x, y, width, height
 
-    hog = _cv2.HOGDescriptor(
-        (64, 64), (16, 16), (8, 8), (8, 8), 9
-    )
-    descriptor = np.asarray(hog.compute(face), dtype=np.float32).reshape(-1)
-    norm = float(np.linalg.norm(descriptor))
+
+def _crop_inner_face(
+    gray: np.ndarray,
+    box: tuple[int, int, int, int],
+    *,
+    dx: float = 0.0,
+    dy: float = 0.0,
+    scale: float = 1.0,
+) -> np.ndarray:
+    """Crop tightly inside the Haar face box to exclude hair and background."""
+    x, y, width, height = box
+    center_x = x + width * 0.5 + dx * width
+    center_y = y + height * 0.5 + dy * height
+    crop_w = max(8.0, width * 0.84 * scale)
+    crop_h = max(8.0, height * 0.90 * scale)
+    x0 = max(0, int(round(center_x - crop_w * 0.5)))
+    y0 = max(0, int(round(center_y - crop_h * 0.5)))
+    x1 = min(gray.shape[1], int(round(center_x + crop_w * 0.5)))
+    y1 = min(gray.shape[0], int(round(center_y + crop_h * 0.5)))
+    if x1 <= x0 or y1 <= y0:
+        return gray[y : y + height, x : x + width]
+    return gray[y0:y1, x0:x1]
+
+
+def _describe_opencv_patch(patch: np.ndarray) -> np.ndarray:
+    """Build a lighting-resilient 1844-D HOG + spatial uniform LBP descriptor."""
+    assert _cv2 is not None
+    resized = _cv2.resize(patch, (64, 64), interpolation=_cv2.INTER_AREA)
+    smoothed = _cv2.GaussianBlur(resized, (3, 3), 0.6)
+    clahe = _cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
+    face = clahe.apply(smoothed)
+
+    hog_coarse = _cv2.HOGDescriptor((64, 64), (32, 32), (16, 16), (16, 16), 9)
+    hog_medium = _cv2.HOGDescriptor((64, 64), (16, 16), (16, 16), (8, 8), 9)
+    coarse = np.asarray(hog_coarse.compute(face), dtype=np.float32).reshape(-1)
+    medium = np.asarray(hog_medium.compute(face), dtype=np.float32).reshape(-1)
+
+    coarse_norm = float(np.linalg.norm(coarse))
+    medium_norm = float(np.linalg.norm(medium))
+    if coarse_norm < 1e-8 or medium_norm < 1e-8:
+        raise FaceProcessingError(
+            "That face wasn't clear enough. Please try another photo.",
+            "encoding_failed",
+        )
+    coarse = coarse / coarse_norm
+    medium = medium / medium_norm
+    lbp = _spatial_uniform_lbp(face)
+
+    combined = np.concatenate(
+        [0.45 * coarse, 0.25 * medium, 0.30 * lbp]
+    ).astype(np.float32)
+    norm = float(np.linalg.norm(combined))
     if norm < 1e-8:
         raise FaceProcessingError(
             "That face wasn't clear enough. Please try another photo.",
             "encoding_failed",
         )
-    return descriptor / norm
+    return combined / norm
+
+
+def _opencv_encoding(rgb: np.ndarray) -> np.ndarray:
+    """Create a normalised composite descriptor from one detected face."""
+    if _cv2 is None:
+        raise FaceProcessingError(
+            "Face recognition isn't available. Install face_recognition or OpenCV.",
+            "backend_unavailable",
+        )
+    gray = _cv2.cvtColor(rgb, _cv2.COLOR_RGB2GRAY)
+    box = _detect_opencv_face(gray)
+    return _describe_opencv_patch(_crop_inner_face(gray, box))
+
+
+def _opencv_probe_encodings(rgb: np.ndarray) -> list[np.ndarray]:
+    """Extract multi-probe jitter + horizontal-flip descriptors for scanning."""
+    if _cv2 is None:
+        raise FaceProcessingError(
+            "Face recognition isn't available. Install face_recognition or OpenCV.",
+            "backend_unavailable",
+        )
+    gray = _cv2.cvtColor(rgb, _cv2.COLOR_RGB2GRAY)
+    box = _detect_opencv_face(gray)
+    probes = [
+        _describe_opencv_patch(_crop_inner_face(gray, box, dx=dx, dy=dy, scale=scale))
+        for dx, dy, scale in _OPENCV_PROBE_OFFSETS
+    ]
+    for dx, dy, scale in _OPENCV_FLIP_OFFSETS:
+        patch = _crop_inner_face(gray, box, dx=dx, dy=dy, scale=scale)
+        probes.append(_describe_opencv_patch(_cv2.flip(patch, 1)))
+    return probes
 
 
 def compute_face_encoding(image_bytes: bytes) -> np.ndarray:
@@ -307,19 +513,20 @@ def invalidate_known_faces() -> None:
     st.session_state.students_revision = revision + 1
 
 
-def find_best_match(
-    encoding: np.ndarray,
+def _find_best_match_probes(
+    probes: list[np.ndarray],
     known_faces: list[dict[str, Any]],
-    tolerance: float = FACE_MATCH_TOLERANCE,
+    tolerance: float,
 ) -> FaceMatch | None:
-    """Return the nearest enrolled face inside the tolerance window."""
-    if not known_faces:
+    """Return the nearest enrolled face across one or more probe descriptors."""
+    if not known_faces or not probes:
         return None
 
+    probe_size = int(probes[0].size)
     compatible = [
         face
         for face in known_faces
-        if face["encoding"].size == encoding.size
+        if int(face["encoding"].size) == probe_size
     ]
     if not compatible:
         raise FaceProcessingError(
@@ -329,10 +536,21 @@ def find_best_match(
 
     distances = np.array(
         [
-            float(np.linalg.norm(face["encoding"] - encoding))
+            min(
+                float(np.linalg.norm(face["encoding"] - probe))
+                for probe in probes
+            )
             for face in compatible
         ]
     )
+    if os.getenv("ATTENDANCE_DEBUG_SCANS") == "1":
+        print(
+            "Scan distances:",
+            [(f["name"], round(float(d), 3)) for f, d in zip(compatible, distances)],
+            "| tolerance:",
+            tolerance,
+            flush=True,
+        )
     best_index = int(np.argmin(distances))
     best_distance = float(distances[best_index])
     if best_distance > tolerance:
@@ -344,3 +562,41 @@ def find_best_match(
         name=str(best["name"]),
         distance=best_distance,
     )
+
+
+def find_best_match(
+    encoding: np.ndarray,
+    known_faces: list[dict[str, Any]],
+    tolerance: float = FACE_MATCH_TOLERANCE,
+) -> FaceMatch | None:
+    """Return the nearest enrolled face inside the tolerance window."""
+    return _find_best_match_probes([encoding], known_faces, tolerance=tolerance)
+
+
+def match_face(
+    image_bytes: bytes,
+    known_faces: list[dict[str, Any]],
+    tolerance: float | None = None,
+) -> FaceMatch | None:
+    """Detect one face and match it against ``known_faces`` using backend defaults.
+
+    Detection always runs before short-circuiting on an empty roster so
+    ``no_face`` / ``multiple_faces`` take precedence over an unknown result.
+    """
+    rgb = _decode_rgb(image_bytes)
+    backend = recognition_backend()
+    if backend == "face_recognition":
+        probes = [_face_recognition_encoding(rgb)]
+        threshold = FACE_MATCH_TOLERANCE if tolerance is None else tolerance
+    elif backend == "opencv":
+        probes = _opencv_probe_encodings(rgb)
+        threshold = opencv_match_tolerance() if tolerance is None else tolerance
+    else:
+        raise FaceProcessingError(
+            "Face recognition isn't available. Install face_recognition or OpenCV, then restart the app.",
+            "backend_unavailable",
+        )
+
+    if not known_faces:
+        return None
+    return _find_best_match_probes(probes, known_faces, tolerance=threshold)

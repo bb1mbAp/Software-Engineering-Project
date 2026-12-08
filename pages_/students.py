@@ -298,7 +298,7 @@ def _student_form(mode: str, student_id: int | None, nonce: int) -> None:
     if new_photo is not None:
         try:
             _, prepared_photo = face_utils.prepare_photo(new_photo)
-            encoding = face_utils.compute_face_encoding(new_photo)
+            encoding = face_utils.compute_face_encoding(prepared_photo)
             stored_photo = prepared_photo
             stored_encoding = face_utils.serialize_encoding(encoding)
         except face_utils.FaceProcessingError as exc:
@@ -314,8 +314,12 @@ def _student_form(mode: str, student_id: int | None, nonce: int) -> None:
                 unsafe_allow_html=True,
             )
             return
-    elif existing and not stored_encoding and existing.get("photo"):
-        # Repair legacy rows that have a photo but no encoding.
+    elif (
+        existing
+        and existing.get("photo")
+        and not face_utils.is_encoding_compatible(stored_encoding)
+    ):
+        # Repair legacy rows with missing or incompatible descriptor lengths.
         try:
             encoding = face_utils.compute_face_encoding(existing["photo"])
             stored_encoding = face_utils.serialize_encoding(encoding)

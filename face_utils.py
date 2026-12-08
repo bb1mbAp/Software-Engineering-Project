@@ -35,6 +35,8 @@ except Exception:
 FACE_MATCH_TOLERANCE = 0.5
 OPENCV_MATCH_TOLERANCE = 0.56
 OPENCV_TOLERANCE_ENV_VAR = "ATTENDANCE_OPENCV_TOLERANCE"
+AMBIGUITY_MARGIN = 0.05
+AMBIGUITY_MARGIN_ENV_VAR = "ATTENDANCE_AMBIGUITY_MARGIN"
 FACE_RECOGNITION_ENCODING_SIZE = 128
 OPENCV_ENCODING_SIZE = 1844
 FACE_RECOGNITION_AVAILABLE = _face_recognition is not None
@@ -73,6 +75,10 @@ class FaceMatch:
     student_id: int
     name: str
     distance: float
+    confidence: int = 0
+    ambiguous: bool = False
+    runner_up_name: str | None = None
+    runner_up_distance: float | None = None
 
 
 def recognition_backend() -> str | None:
@@ -105,6 +111,32 @@ def opencv_match_tolerance() -> float:
         if value > 0:
             return value
     return OPENCV_MATCH_TOLERANCE
+
+
+def ambiguity_margin() -> float:
+    """Return the minimum best-vs-runner-up distance gap to treat a match as clear."""
+    raw = os.getenv(AMBIGUITY_MARGIN_ENV_VAR, "").strip()
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            return AMBIGUITY_MARGIN
+        if value >= 0:
+            return value
+    return AMBIGUITY_MARGIN
+
+
+def distance_to_confidence(
+    distance: float, backend: str | None = None
+) -> int:
+    """Convert an L2 embedding distance into a clamped 0-100 match confidence %."""
+    active = recognition_backend() if backend is None else backend
+    if active == "opencv":
+        # Unit-normalised vectors: cosine similarity = 1 - d^2 / 2.
+        score = 1.0 - (float(distance) * float(distance)) / 2.0
+    else:
+        score = 1.0 - float(distance)
+    return int(round(max(0.0, min(1.0, score)) * 100))
 
 
 def active_match_tolerance(backend: str | None = None) -> float:
@@ -551,16 +583,44 @@ def _find_best_match_probes(
             tolerance,
             flush=True,
         )
-    best_index = int(np.argmin(distances))
+    order = np.argsort(distances)
+    best_index = int(order[0])
     best_distance = float(distances[best_index])
     if best_distance > tolerance:
         return None
+
+    inferred_backend = (
+        "opencv"
+        if probe_size == OPENCV_ENCODING_SIZE
+        else (
+            "face_recognition"
+            if probe_size == FACE_RECOGNITION_ENCODING_SIZE
+            else recognition_backend()
+        )
+    )
+    confidence = distance_to_confidence(best_distance, backend=inferred_backend)
+
+    is_ambiguous = False
+    runner_up_name: str | None = None
+    runner_up_distance: float | None = None
+    if len(compatible) >= 2:
+        second_index = int(order[1])
+        second_distance = float(distances[second_index])
+        # ponytail: flat distance-margin heuristic; swap for calibrated classifier if roster grows large
+        if (second_distance - best_distance) < ambiguity_margin():
+            is_ambiguous = True
+            runner_up_name = str(compatible[second_index]["name"])
+            runner_up_distance = second_distance
 
     best = compatible[best_index]
     return FaceMatch(
         student_id=int(best["id"]),
         name=str(best["name"]),
         distance=best_distance,
+        confidence=confidence,
+        ambiguous=is_ambiguous,
+        runner_up_name=runner_up_name,
+        runner_up_distance=runner_up_distance,
     )
 
 

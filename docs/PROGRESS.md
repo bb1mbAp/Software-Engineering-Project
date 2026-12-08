@@ -17,11 +17,13 @@
 | OpenCV Face Matching Diagnostics & Tuning | `test/opencv-face-tuning` (`ba2db77`) -> merged into `feat/updates` (`634d8b8`) | 3-pass CLAHE + gamma + `alt2` Haar detection, tight inner crop, `1844-D` Coarse+Medium HOG + Spatial Uniform LBP, 10-probe jitter+flip matching, `0.56` tolerance + env override, auto-re-encode on Edit->Save | `35/35` unit tests + **4/4** live webcam lighting scans |
 | Project Documentation & Agent Setup | `feat/updates` | Added root `AGENTS.md`, full-system `docs/PROJECT.md`, and combined `docs/PROGRESS.md` | `35/35` unit tests; committed on `feat/updates` |
 | Phase 1 — History & Activity UX | `feat/history-and-activity-ux` -> merged into `feat/updates` | Clickable student names opening attendance history (`student_name_{id}`) + multi-day Recent Activity on Dashboard | `38/38` unit tests + manual UI check |
+| Phase 2 — Scan Accuracy % & Look-Alike Retry | `feat/scan-accuracy-and-retry` -> merged into `feat/updates` | `distance_to_confidence()`, runner-up `AMBIGUITY_MARGIN = 0.05`, pre-save ambiguity block + `"Retry Scan"` flow | `41/41` unit tests + manual webcam check |
 
 ### In Progress
-- None (branching Phase 2 off `feat/updates`).
+- None (branching Phase 3 off `feat/updates`).
 
 ### Backlog / Next Up
+- [ ] **Streamline Attendance Camera Workflow (Flagged UX):** Reduce repeated clicks before reaching the camera on Attendance (e.g., auto-open camera or jump straight to camera on `"Scan Next"` like `"Retry Scan"`).
 - [ ] **Live Impostor Separation Check:** Scan a second person (or photo of a different person) against enrolled student `Samiel` with `ATTENDANCE_DEBUG_SCANS=1` to confirm the real-world impostor distance floor vs. `OPENCV_MATCH_TOLERANCE = 0.56`.
 - [ ] **Sync `README.md`:** Update `README.md` (currently mentions legacy `0.5` shared threshold and plain HOG) to document the tuned `1844-D` OpenCV pipeline, `0.56` tolerance, `ATTENDANCE_OPENCV_TOLERANCE`, and `ATTENDANCE_DEBUG_SCANS`.
 - [ ] **Repo Hygiene (`.gitignore`):** Add `.codegraph/` to `.gitignore` so local CodeGraph index files don't clutter `git status`.
@@ -80,6 +82,7 @@
 ## 5. Session Changelog
 
 ### `2026-12-08` — Project Setup Docs & OpenCV Face Tuning
+- **Phase 2 Scan Accuracy & Retry (`feat/scan-accuracy-and-retry` -> `feat/updates`):** Added `distance_to_confidence()`, `AMBIGUITY_MARGIN = 0.05` (`ATTENDANCE_AMBIGUITY_MARGIN`), and runner-up ambiguity detection in `face_utils.py`; surfaced `Recognition accuracy: <N>%`, blocked auto-save on ambiguous look-alike matches, and relabeled retry button to `"Retry Scan"` (opening camera immediately) in `pages_/attendance.py`; added unit tests in `tests/test_face_utils.py` (`41/41` passing). Flagged streamlined camera workflow in Backlog.
 - **Phase 1 UX (`feat/history-and-activity-ux` -> `feat/updates`):** Made student names clickable on student cards (`student_name_{id}` -> `_open_student_history`, preserving `history_student_{id}` CSS/a11y contract), expanded `db.recent_activity()` and `cards.activity_card()` to display multi-day check-ins with dates and status-aware copy, and added 3 unit tests in `tests/test_phase1_ux.py` (`38/38` passing).
 - **`/learn` pass (`feat/updates`):** Persisted `flash`/`flash_lite` read-only subagent delegation in global `~/.gemini/GEMINI.md` and logged OpenCV diagnostic lessons learned in `docs/PROGRESS.md`.
 - **Docs (`feat/updates`):** Audited entire backend, UI/CSS, and test suite; created `AGENTS.md`, `docs/PROJECT.md`, and `docs/PROGRESS.md`.

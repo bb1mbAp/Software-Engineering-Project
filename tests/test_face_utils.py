@@ -268,7 +268,7 @@ class TestAccuracyAndAmbiguityRetry(unittest.TestCase):
             with (
                 patch.object(fu, "load_known_faces", return_value=[{"id": 1}]),
                 patch.object(fu, "match_face", return_value=amb_match),
-                patch.object(env.db, "mark_present") as mock_mark,
+                patch.object(env.db, "mark_attendance") as mock_mark,
             ):
                 res = attendance_mod._recognize_capture(b"fake")
             self.assertEqual(res["kind"], "ambiguous")
@@ -283,12 +283,13 @@ class TestAccuracyAndAmbiguityRetry(unittest.TestCase):
                 patch.object(fu, "load_known_faces", return_value=[{"id": 1}]),
                 patch.object(fu, "match_face", return_value=clear_match),
                 patch.object(
-                    env.db, "mark_present", return_value=(True, "08:05:00")
+                    env.db, "mark_attendance", return_value=(True, "08:05:00", "present")
                 ) as mock_mark2,
             ):
                 ok_res = attendance_mod._recognize_capture(b"fake")
             mock_mark2.assert_called_once_with(1)
             self.assertEqual(ok_res["kind"], "present")
+            self.assertEqual(ok_res["status"], "present")
             self.assertEqual(ok_res["confidence"], 96)
             html = attendance_mod._result_lines(ok_res)
             self.assertIn("Recognition accuracy: 96%", html)

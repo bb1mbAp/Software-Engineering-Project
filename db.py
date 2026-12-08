@@ -7,12 +7,14 @@ from any of several threads.
 
 from __future__ import annotations
 
+import csv
+import io
 import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Mapping
 
 import bcrypt
 
@@ -21,6 +23,20 @@ DEFAULT_DB_PATH = APP_DIR / "data" / "attendance.db"
 DB_PATH = Path(os.environ.get("ATTENDANCE_DB_PATH", str(DEFAULT_DB_PATH))).expanduser()
 
 BCRYPT_ROUNDS = 12
+WEEKDAY_NAMES: tuple[str, ...] = (
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+)
+_WEEKDAY_ALIASES: dict[str, int] = {
+    "0": 0, "mon": 0, "monday": 0,
+    "1": 1, "tue": 1, "tues": 1, "tuesday": 1,
+    "2": 2, "wed": 2, "wednesday": 2,
+    "3": 3, "thu": 3, "thur": 3, "thurs": 3, "thursday": 3,
+    "4": 4, "fri": 4, "friday": 4,
+}
 
 
 class DuplicateStudentCode(Exception):
@@ -79,6 +95,13 @@ def init_db() -> None:
                 ON attendance_logs (date, time);
             CREATE INDEX IF NOT EXISTS idx_attendance_student
                 ON attendance_logs (student_id);
+
+            -- ponytail: single-class weekday schedule; add subject/section key if multi-class is needed
+            CREATE TABLE IF NOT EXISTS class_schedule (
+                day_of_week INTEGER PRIMARY KEY,
+                start_time TEXT NOT NULL,
+                late_after_minutes INTEGER NOT NULL DEFAULT 15
+            );
             """
         )
 
@@ -193,7 +216,7 @@ def list_students_with_status(
             s.name,
             s.photo,
             s.created_at,
-            CASE WHEN a.id IS NULL THEN 'absent' ELSE 'present' END AS status,
+            COALESCE(a.status, 'absent') AS status,
             a.time AS marked_time
         FROM students AS s
         LEFT JOIN attendance_logs AS a
@@ -320,34 +343,189 @@ def get_attendance_for(student_id: int, attendance_date: str) -> dict[str, Any] 
     return _row_to_dict(row)
 
 
-def mark_present(student_id: int, attendance_date: str | None = None) -> tuple[bool, str]:
-    """Mark a student present exactly once.
+def _normalize_schedule_time(value: str) -> str:
+    """Parse common 24-hour or AM/PM time strings into ``HH:MM``."""
+    cleaned = str(value or "").strip()
+    for fmt in ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M:%S %p"):
+        try:
+            return datetime.strptime(cleaned, fmt).strftime("%H:%M")
+        except ValueError:
+            continue
+    raise ValueError(f"Invalid time '{cleaned}'. Use HH:MM (e.g. 08:00).")
 
-    Returns ``(created, time)``.  When the student was already marked, their
-    original timestamp is returned and no duplicate row is written.
+
+def get_schedule() -> dict[int, dict[str, Any]]:
+    """Return configured weekday schedules keyed by ``0`` (Mon) .. ``4`` (Fri)."""
+    with _connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT day_of_week, start_time, late_after_minutes
+            FROM class_schedule
+            ORDER BY day_of_week
+            """
+        ).fetchall()
+    return {
+        int(row["day_of_week"]): {
+            "start_time": str(row["start_time"]),
+            "late_after_minutes": int(row["late_after_minutes"]),
+        }
+        for row in rows
+    }
+
+
+def save_schedule(entries: Mapping[int, Mapping[str, Any]]) -> None:
+    """Validate and persist weekday class start times and late grace windows."""
+    to_upsert: list[tuple[int, str, int]] = []
+    to_delete: list[int] = []
+    for raw_day, entry in entries.items():
+        day = int(raw_day)
+        if day not in range(5):
+            raise ValueError(f"Invalid weekday index: {day}")
+        raw_start = str(entry.get("start_time", "") or "").strip()
+        if not raw_start:
+            to_delete.append(day)
+            continue
+        start_time = _normalize_schedule_time(raw_start)
+        grace = int(entry.get("late_after_minutes", 15))
+        if grace < 0:
+            raise ValueError("Late threshold must be 0 minutes or more.")
+        to_upsert.append((day, start_time, grace))
+
+    with _connect() as connection:
+        for day in to_delete:
+            connection.execute(
+                "DELETE FROM class_schedule WHERE day_of_week = ?", (day,)
+            )
+        for day, start_time, grace in to_upsert:
+            connection.execute(
+                """
+                INSERT INTO class_schedule (day_of_week, start_time, late_after_minutes)
+                VALUES (?, ?, ?)
+                ON CONFLICT(day_of_week) DO UPDATE SET
+                    start_time = excluded.start_time,
+                    late_after_minutes = excluded.late_after_minutes
+                """,
+                (day, start_time, grace),
+            )
+
+
+def parse_schedule_csv(raw_bytes: bytes) -> dict[int, dict[str, Any]]:
+    """Parse ``day,start_time[,late_after_minutes]`` CSV bytes into schedule entries."""
+    if not raw_bytes:
+        raise ValueError("Schedule CSV is empty.")
+    text = raw_bytes.decode("utf-8-sig", errors="replace")
+    parsed: dict[int, dict[str, Any]] = {}
+    for line_no, row in enumerate(csv.reader(io.StringIO(text)), start=1):
+        cells = [cell.strip() for cell in row]
+        if not any(cells):
+            continue
+        if line_no == 1 and cells[0].lower() in {"day", "weekday", "day_of_week"}:
+            continue
+        if len(cells) < 2:
+            raise ValueError(
+                f"Row {line_no}: expected 'day,start_time[,late_after_minutes]'."
+            )
+        day = _WEEKDAY_ALIASES.get(cells[0].lower())
+        if day is None:
+            raise ValueError(
+                f"Row {line_no}: unknown weekday '{cells[0]}'. Use Monday–Friday."
+            )
+        start_time = _normalize_schedule_time(cells[1])
+        grace = 15
+        if len(cells) >= 3 and cells[2]:
+            try:
+                grace = int(cells[2])
+            except ValueError as exc:
+                raise ValueError(
+                    f"Row {line_no}: late_after_minutes must be a whole number."
+                ) from exc
+            if grace < 0:
+                raise ValueError(
+                    f"Row {line_no}: late_after_minutes must be 0 or more."
+                )
+        parsed[day] = {"start_time": start_time, "late_after_minutes": grace}
+    if not parsed:
+        raise ValueError("No schedule rows found in CSV.")
+    return parsed
+
+
+def resolve_attendance_status(
+    timestamp: str, attendance_date: str | None = None
+) -> str:
+    """Return ``'late'`` if ``timestamp`` is strictly after start + grace, else ``'present'``."""
+    date_str = attendance_date or today_iso()
+    try:
+        weekday = datetime.strptime(date_str, "%Y-%m-%d").weekday()
+    except ValueError:
+        return "present"
+    if weekday not in range(5):
+        return "present"
+
+    with _connect() as connection:
+        row = connection.execute(
+            """
+            SELECT start_time, late_after_minutes
+            FROM class_schedule
+            WHERE day_of_week = ?
+            """,
+            (weekday,),
+        ).fetchone()
+    if row is None:
+        return "present"
+
+    checkin_dt: datetime | None = None
+    for fmt in ("%H:%M:%S", "%H:%M"):
+        try:
+            checkin_dt = datetime.strptime(timestamp.strip(), fmt)
+            break
+        except ValueError:
+            continue
+    if checkin_dt is None:
+        return "present"
+
+    start_dt = datetime.strptime(str(row["start_time"]), "%H:%M")
+    cutoff = start_dt + timedelta(minutes=int(row["late_after_minutes"]))
+    return "late" if checkin_dt > cutoff else "present"
+
+
+def mark_attendance(
+    student_id: int,
+    attendance_date: str | None = None,
+    *,
+    timestamp: str | None = None,
+) -> tuple[bool, str, str]:
+    """Mark a student present or late once per day.
+
+    Returns ``(created, time, status)``. Existing rows are never overwritten.
     """
     attendance_date = attendance_date or today_iso()
     existing = get_attendance_for(student_id, attendance_date)
     if existing:
-        return False, existing["time"]
+        return False, existing["time"], str(existing.get("status") or "present")
 
-    timestamp = current_time_iso()
+    ts = timestamp or current_time_iso()
+    status = resolve_attendance_status(ts, attendance_date)
     try:
         with _connect() as connection:
             connection.execute(
                 """
                 INSERT INTO attendance_logs (student_id, date, time, status)
-                VALUES (?, ?, ?, 'present')
+                VALUES (?, ?, ?, ?)
                 """,
-                (int(student_id), attendance_date, timestamp),
+                (int(student_id), attendance_date, ts, status),
             )
-        return True, timestamp
+        return True, ts, status
     except sqlite3.IntegrityError:
-        # A second request won the race; use its original timestamp.
         existing = get_attendance_for(student_id, attendance_date)
         if existing:
-            return False, existing["time"]
+            return False, existing["time"], str(existing.get("status") or "present")
         raise
+
+
+def mark_present(student_id: int, attendance_date: str | None = None) -> tuple[bool, str]:
+    """Mark a student attended once per day (thin wrapper over ``mark_attendance``)."""
+    created, timestamp, _ = mark_attendance(student_id, attendance_date)
+    return created, timestamp
 
 
 def dashboard_metrics(attendance_date: str | None = None) -> dict[str, int]:
@@ -361,7 +539,7 @@ def dashboard_metrics(attendance_date: str | None = None) -> dict[str, int]:
                 (
                     SELECT COUNT(DISTINCT student_id)
                     FROM attendance_logs
-                    WHERE date = ? AND status = 'present'
+                    WHERE date = ? AND status IN ('present', 'late')
                 ) AS present
             """,
             (attendance_date,),

@@ -72,7 +72,11 @@ def _result_lines(result: dict[str, Any]) -> str:
     kind = result.get("kind")
     if kind in {"present", "already"}:
         name = cards.escape(result.get("name", "Student"))
-        status = "Present" if kind == "present" else "Already Present"
+        raw_status = str(result.get("status", "present")).strip().lower()
+        if raw_status == "late":
+            status = "Late" if kind == "present" else "Already Marked Late"
+        else:
+            status = "Present" if kind == "present" else "Already Present"
         confidence = result.get("confidence")
         accuracy_markup = (
             f'<div class="scan-result-note">Recognition accuracy: {int(confidence)}%</div>'
@@ -159,7 +163,7 @@ def _recognize_capture(image_bytes: bytes) -> dict[str, Any]:
         }
 
     try:
-        created, timestamp = db.mark_present(match.student_id)
+        created, timestamp, status = db.mark_attendance(match.student_id)
     except Exception:
         return {
             "kind": "error",
@@ -172,6 +176,7 @@ def _recognize_capture(image_bytes: bytes) -> dict[str, Any]:
         "kind": "present" if created else "already",
         "name": match.name,
         "time": db.format_time(timestamp),
+        "status": status,
         "confidence": match.confidence,
     }
 

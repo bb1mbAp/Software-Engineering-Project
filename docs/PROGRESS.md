@@ -18,9 +18,10 @@
 | Project Documentation & Agent Setup | `feat/updates` | Added root `AGENTS.md`, full-system `docs/PROJECT.md`, and combined `docs/PROGRESS.md` | `35/35` unit tests; committed on `feat/updates` |
 | Phase 1 — History & Activity UX | `feat/history-and-activity-ux` -> merged into `feat/updates` | Clickable student names opening attendance history (`student_name_{id}`) + multi-day Recent Activity on Dashboard | `38/38` unit tests + manual UI check |
 | Phase 2 — Scan Accuracy % & Look-Alike Retry | `feat/scan-accuracy-and-retry` -> merged into `feat/updates` | `distance_to_confidence()`, runner-up `AMBIGUITY_MARGIN = 0.05`, pre-save ambiguity block + `"Retry Scan"` flow | `41/41` unit tests + manual webcam check |
+| Phase 3 — Class Schedule & Auto Late Detection | `feat/schedule-and-late` -> merged into `feat/updates` | `class_schedule` table, CSV/manual dialog on Dashboard, `db.mark_attendance()` (>15m auto-late), `'late'` propagation | `44/44` unit tests + schedule dialog verified (live late scan deferred) |
 
 ### In Progress
-- None (branching Phase 3 off `feat/updates`).
+- None (branching Phase 4+5 off `feat/updates`).
 
 ### Backlog / Next Up
 - [ ] **Streamline Attendance Camera Workflow (Flagged UX):** Reduce repeated clicks before reaching the camera on Attendance (e.g., auto-open camera or jump straight to camera on `"Scan Next"` like `"Retry Scan"`).
@@ -82,6 +83,7 @@
 ## 5. Session Changelog
 
 ### `2026-12-08` — Project Setup Docs & OpenCV Face Tuning
+- **Phase 3 Schedule & Auto-Late (`feat/schedule-and-late` -> `feat/updates`):** Added `class_schedule` table, CSV importer + Mon–Fri dialog on Dashboard, strict `> grace` (`15` min default) automatic `'late'` detection in `db.mark_attendance()`, `'late'` status propagation across `dashboard_metrics`, `list_students_with_status`, `attendance_calc`, `history_table_card`, `pages_/attendance.py`, and `.status-pill--late`, plus unit tests in `tests/test_schedule_and_late.py` (`44/44` passing).
 - **Phase 2 Scan Accuracy & Retry (`feat/scan-accuracy-and-retry` -> `feat/updates`):** Added `distance_to_confidence()`, `AMBIGUITY_MARGIN = 0.05` (`ATTENDANCE_AMBIGUITY_MARGIN`), and runner-up ambiguity detection in `face_utils.py`; surfaced `Recognition accuracy: <N>%`, blocked auto-save on ambiguous look-alike matches, and relabeled retry button to `"Retry Scan"` (opening camera immediately) in `pages_/attendance.py`; added unit tests in `tests/test_face_utils.py` (`41/41` passing). Flagged streamlined camera workflow in Backlog.
 - **Phase 1 UX (`feat/history-and-activity-ux` -> `feat/updates`):** Made student names clickable on student cards (`student_name_{id}` -> `_open_student_history`, preserving `history_student_{id}` CSS/a11y contract), expanded `db.recent_activity()` and `cards.activity_card()` to display multi-day check-ins with dates and status-aware copy, and added 3 unit tests in `tests/test_phase1_ux.py` (`38/38` passing).
 - **`/learn` pass (`feat/updates`):** Persisted `flash`/`flash_lite` read-only subagent delegation in global `~/.gemini/GEMINI.md` and logged OpenCV diagnostic lessons learned in `docs/PROGRESS.md`.

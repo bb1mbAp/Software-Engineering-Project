@@ -73,7 +73,8 @@ def build_student_history(
         if is_valid_iso_date(raw_date) and not is_weekend_iso(raw_date):
             eligible_dates.add(raw_date)
 
-    present_times: dict[str, list[str]] = {}
+    day_status: dict[str, str] = {}
+    day_times: dict[str, list[str]] = {}
     for row in student_logs:
         raw_date = row.get("date")
         if not is_valid_iso_date(raw_date) or is_weekend_iso(raw_date):
@@ -82,8 +83,10 @@ def build_student_history(
         eligible_dates.add(raw_date)
 
         status = str(row.get("status", "")).strip().lower()
-        if status == "present":
-            times_for_day = present_times.setdefault(raw_date, [])
+        if status in {"present", "late"}:
+            if raw_date not in day_status or status == "present":
+                day_status[raw_date] = status
+            times_for_day = day_times.setdefault(raw_date, [])
             raw_time = row.get("time")
             if raw_time is not None:
                 cleaned_time = str(raw_time).strip()
@@ -92,13 +95,13 @@ def build_student_history(
 
     history: list[dict[str, Any]] = []
     for class_date in sorted(eligible_dates, reverse=True):
-        if class_date in present_times:
-            times_for_day = present_times[class_date]
+        if class_date in day_status:
+            times_for_day = day_times.get(class_date, [])
             earliest_time = min(times_for_day, key=_time_sort_key) if times_for_day else None
             history.append(
                 {
                     "date": class_date,
-                    "status": "present",
+                    "status": day_status[class_date],
                     "time": earliest_time,
                 }
             )
@@ -124,9 +127,10 @@ def calculate_attendance_summary(
             continue
         assert isinstance(raw_date, str)
         status = str(row.get("status", "")).strip().lower()
+        attended = status in {"present", "late"}
         if raw_date not in deduped_status:
-            deduped_status[raw_date] = "present" if status == "present" else "absent"
-        elif status == "present":
+            deduped_status[raw_date] = "present" if attended else "absent"
+        elif attended:
             deduped_status[raw_date] = "present"
 
     class_days = len(deduped_status)

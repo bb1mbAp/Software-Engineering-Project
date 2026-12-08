@@ -95,9 +95,14 @@ Software-Engineering-Project/
   - `id INTEGER PRIMARY KEY AUTOINCREMENT`
   - `student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE`
   - `date TEXT NOT NULL` (`YYYY-MM-DD`)
-  - `time TEXT NOT NULL` (`HH:MM:SS`)
-  - `status TEXT NOT NULL DEFAULT 'present'`
+  - `time TEXT NOT NULL` (`HH:MM:SS`, empty for `'excused'`)
+  - `status TEXT NOT NULL DEFAULT 'present'` (`'present'`, `'late'`, or `'excused'`)
+  - `note TEXT` (optional instructor reason note for excused absences; auto-migrated via `ALTER TABLE` on legacy DBs)
   - `UNIQUE (student_id, date)` (enforces idempotent once-per-day check-in)
+- **`class_schedule`**:
+  - `day_of_week INTEGER PRIMARY KEY` (`0`=Mon .. `4`=Fri)
+  - `start_time TEXT NOT NULL` (`HH:MM`, 24-hour)
+  - `late_after_minutes INTEGER NOT NULL DEFAULT 15` (check-ins strictly after `start_time + grace` are marked `'late'`)
 - **Indexes:**
   - `idx_attendance_date` on `attendance_logs (date, time)`
   - `idx_attendance_student` on `attendance_logs (student_id)`
@@ -179,13 +184,10 @@ Software-Engineering-Project/
 ### Pages & User Flows (`pages_/`)
 
 1. **`login.py` (`"login"`):** Two-column layout with speech-bubble mascot (`pose="standing"`) and `st.form("login_form")`. Validates non-empty credentials against `db.authenticate_user()` and redirects to `"dashboard"` on success.
-2. **`dashboard.py` (`"dashboard"`):** Header with current `MM/DD/YY`, 3 stat cards (`Total Students`, `Present Today`, `Absent Today`), and `Recent Activity` card (up to 8 check-ins; `.activity-empty` when none).
-3. **`students.py` (`"students"`):** Header + `Add Student` CTA, underline search (`student_search`, resets pagination), 3-column grid (`PER_PAGE = 6`), per-card `History` / `Edit` / `Delete` actions, and modal dialogs supporting photo upload (`jpg/jpeg/png/webp`) or webcam capture (`st.camera_input`). Invalidates `load_known_faces` on every mutation.
-4. **`attendance.py` (`"attendance"`):** Mascot (`pose="walking"`) + 3-stage scanner panel:
-   - `"scan"` -> Viewfinder + `SCAN` button (shows footnote if roster is empty).
-   - `"camera"` -> `st.camera_input` with incrementing `camera_nonce` + `Cancel`.
-   - `"result"` -> Displays `{name} / Present | Already Present / {time}` or friendly error state (`Not Recognized`, `No Face Found`, `One Face at a Time`, `Scanner Unavailable`, `Something Went Wrong`, `Couldn't Save`) + `Scan next` / `SCAN again`.
-5. **`student_history.py` (`"student_history"`):** Strictly read-only view with persistent `Back to Students` button, student identity banner, 4 summary stat cards (`Class Days`, `Days Present`, `Days Absent`, `Attendance Rate`), and 10-row paginated weekday log (`HIST_PER_PAGE = 10`).
+2. **`dashboard.py` (`"dashboard"`):** Header with `MM/DD/YY` + today's class start summary, `"Class Schedule"` button/dialog (CSV upload + Mon–Fri form), 3 stat cards (`Total Students`, `Present Today`, `Absent Today`), intervention alerts for students with 3+ consecutive unexcused absences, and multi-day `Activity` card (up to 12 recent check-ins with dates & status-aware text).
+3. **`students.py` (`"students"`):** Header + `"Edit Attendance"` daily editor dialog (update any student's status across `Present` / `Late` / `Excused` / `Absent` + optional note for any Mon–Fri date via `db.set_attendance_status()`) + `"Add Student"` CTA, underline search (`student_search`), 3-column grid (`PER_PAGE = 6`) with clickable student names (`student_name_{id}`) opening `student_history` alongside per-card `History` / `Edit` / `Delete` actions.
+4. **`attendance.py` (`"attendance"`):** Mascot (`pose="walking"`) + 3-stage scanner panel (`"scan"` -> `"camera"` -> `"result"`): displays `{name} / Present | Late | Already Present | Already Marked Late / {time}` + `Recognition accuracy: <N>%`, blocks auto-save on ambiguous look-alike matches (`"Close Match — Retry Scan"`), and offers `"Retry Scan"` (re-opening camera immediately) or `"Scan Next"`.
+5. **`student_history.py` (`"student_history"`):** Strictly read-only view with persistent `Back to Students` button, student identity banner, consecutive-absence intervention banner (3–4 warning, 5+ high), 4 summary stat cards (`Class Days`, `Days Present`, `Days Absent`, `Attendance Rate`), and 10-row paginated weekday log (`HIST_PER_PAGE = 10`) with `Present`, `Late`, `Excused` (+ reason note), and `Absent` pills.
 
 ---
 
@@ -197,6 +199,7 @@ Software-Engineering-Project/
 | `ATTENDANCE_ADMIN_USERNAME` | `"admin"` | Initial seeded admin username in `db.init_db()` |
 | `ATTENDANCE_ADMIN_PASSWORD` | `"admin123"` | Initial seeded admin password (bcrypt-hashed on first launch) |
 | `ATTENDANCE_OPENCV_TOLERANCE` | `0.56` | Runtime override for OpenCV L2 match tolerance (positive float) |
+| `ATTENDANCE_AMBIGUITY_MARGIN` | `0.05` | Minimum best-vs-runner-up distance gap before flagging a look-alike match for `"Retry Scan"` |
 | `ATTENDANCE_DEBUG_SCANS` | unset (`"0"`) | Set to `"1"` to print `Scan distances:` with `flush=True` during matching |
 
 **`.streamlit/config.toml`:** Sets light cream/navy theme, `toolbarMode = "minimal"`, `showSidebarNavigation = false`, `showErrorDetails = false`, `gatherUsageStats = false`, and `headless = true`.

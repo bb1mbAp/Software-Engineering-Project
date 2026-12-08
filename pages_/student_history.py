@@ -51,11 +51,23 @@ def render() -> None:
             active_dates, student_logs
         )
         summary = attendance_calc.calculate_attendance_summary(records)
+        streak = attendance_calc.consecutive_absence_streak(
+            records, enrolled_date=student.get("created_at")
+        )
+        suggestion = attendance_calc.intervention_suggestion(streak)
 
         st.markdown(
             cards.student_history_banner(student),
             unsafe_allow_html=True,
         )
+        if suggestion is not None:
+            st.markdown(
+                cards.inline_alert(
+                    suggestion["message"],
+                    tone="error" if suggestion["level"] == "high" else "info",
+                ),
+                unsafe_allow_html=True,
+            )
 
         with st.container(key="history_stats"):
             stat_columns = st.columns(4, gap="medium")

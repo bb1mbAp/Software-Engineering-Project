@@ -448,6 +448,119 @@ def _delete_student_dialog(student_id: int, nonce: int) -> None:
         st.rerun()
 
 
+@st.dialog("Edit Daily Attendance", width="large")
+def _edit_attendance_dialog() -> None:
+    """Manually view and update every student's attendance for a weekday."""
+    from datetime import date as _date
+
+    # ponytail: flat list inside dialog for classroom-sized rosters; add search/pagination if roster exceeds ~50 students
+    chosen_date = st.date_input(
+        "Date (Mon–Fri)",
+        value=_date.today(),
+        key="edit_att_date",
+    )
+    if chosen_date.weekday() >= 5:
+        st.markdown(
+            cards.inline_alert(
+                "Weekends are excluded from attendance. Choose a weekday (Mon–Fri)."
+            ),
+            unsafe_allow_html=True,
+        )
+        return
+
+    date_str = chosen_date.isoformat()
+    students = db.list_students_with_status(date_str, limit=500, offset=0)
+    if not students:
+        st.markdown(
+            cards.inline_alert("No students are enrolled yet."),
+            unsafe_allow_html=True,
+        )
+        return
+
+    status_choices = list(db.VALID_ATTENDANCE_STATUSES)
+    error_slot = st.empty()
+
+    with st.form("edit_daily_attendance_form"):
+        edited_rows: list[tuple[dict[str, object], str, str, str, str]] = []
+        for student in students:
+            sid = int(student["id"])
+            orig_status = str(student.get("status") or "absent").strip().lower()
+            if orig_status not in status_choices:
+                orig_status = "absent"
+            orig_note = str(student.get("note") or "")
+
+            name_col, status_col, note_col = st.columns(
+                [2.1, 1.3, 2.0], gap="small", vertical_alignment="center"
+            )
+            with name_col:
+                st.markdown(
+                    f"<div class='att-edit-student'><strong>{cards.escape(str(student['name']))}</strong>"
+                    f" <span>{cards.escape(str(student['student_code']))}</span></div>",
+                    unsafe_allow_html=True,
+                )
+            with status_col:
+                new_status = st.selectbox(
+                    "Status",
+                    status_choices,
+                    index=status_choices.index(orig_status),
+                    format_func=str.title,
+                    label_visibility="collapsed",
+                    key=f"att_status_{date_str}_{sid}",
+                )
+            with note_col:
+                new_note = st.text_input(
+                    "Note",
+                    value=orig_note,
+                    placeholder="Reason (required for Excused)",
+                    label_visibility="collapsed",
+                    key=f"att_note_{date_str}_{sid}",
+                )
+            edited_rows.append((student, orig_status, orig_note, new_status, new_note))
+
+        if st.form_submit_button("Save Attendance", type="primary"):
+            changes = [
+                (student, new_status, new_note)
+                for student, orig_status, orig_note, new_status, new_note in edited_rows
+                if (new_status, new_note.strip()) != (orig_status, orig_note.strip())
+            ]
+            for student, new_status, new_note in changes:
+                if new_status == "excused" and not new_note.strip():
+                    error_slot.markdown(
+                        cards.inline_alert(
+                            f"Please enter a reason for {student['name']}'s excused absence."
+                        ),
+                        unsafe_allow_html=True,
+                    )
+                    return
+
+            if not changes:
+                _notice(f"No attendance changes for {date_str}.")
+                st.rerun()
+
+            try:
+                for student, new_status, new_note in changes:
+                    db.set_attendance_status(
+                        int(student["id"]),
+                        date_str,
+                        new_status,
+                        note=new_note,
+                    )
+                count = len(changes)
+                _notice(
+                    f"Updated attendance for {count} student{'s' if count != 1 else ''} on {date_str}."
+                )
+                st.rerun()
+            except ValueError as exc:
+                error_slot.markdown(
+                    cards.inline_alert(str(exc)), unsafe_allow_html=True
+                )
+            except Exception:
+                error_slot.markdown(
+                    cards.inline_alert("Couldn’t save attendance changes just now."),
+                    unsafe_allow_html=True,
+                )
+
+
 # ---------------------------------------------------------------------------
 # Page
 # ---------------------------------------------------------------------------
@@ -480,18 +593,24 @@ def render() -> None:
 
     with st.container(key="students_page"):
         with st.container(key="students_header"):
-            title_col, add_col = st.columns(
-                [3.2, 1.1], gap="small", vertical_alignment="center"
+            title_col, edit_att_col, add_col = st.columns(
+                [2.3, 1.05, 1.05], gap="small", vertical_alignment="center"
             )
             with title_col:
                 st.markdown(
                     cards.page_header("Students"), unsafe_allow_html=True
                 )
+            with edit_att_col:
+                if st.button(
+                    "Edit Attendance",
+                    key="edit_attendance_btn",
+                    type="secondary",
+                ):
+                    _edit_attendance_dialog()
             with add_col:
                 if st.button(
                     "Add Student",
                     key="add_student_btn",
-                    width="stretch",
                     type="secondary",
                 ):
                     _open_student_dialog("add")
